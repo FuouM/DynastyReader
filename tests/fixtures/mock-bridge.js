@@ -14,6 +14,11 @@
       // Plugin handlers
       if (cmd.startsWith("plugin:window-state")) return null;
       if (cmd.startsWith("plugin:log")) return null;
+      if (cmd === "plugin:clipboard-manager|read_text") return window.__CLIPBOARD_TEXT__ ?? "";
+      if (cmd === "plugin:clipboard-manager|write_text") {
+        window.__CLIPBOARD_TEXT__ = args.text ?? "";
+        return null;
+      }
       if (cmd === "plugin:event|listen") {
         const id = nextListenerId++;
         if (args && args.event) {
