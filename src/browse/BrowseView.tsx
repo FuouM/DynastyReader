@@ -17,6 +17,8 @@ import { persistedSignal } from "../lib/persisted-signal";
 import { isMobile } from "../stores/platform";
 import { navigate, route, setRoute, type BrowseTabId } from "../stores/router";
 import { showBanner } from "../stores/topbar";
+import { readClipboardText } from "../lib/clipboard";
+import { errorMessage } from "../utils/formatting";
 import { t } from "../i18n";
 import { triggerHaptic } from "../utils/haptics";
 import { parseDynastyUrl, parseDynastyEntityUrl, parseMangaDexUrl } from "../api/navigation";
@@ -252,12 +254,19 @@ export function BrowseView() {
   };
 
   const pasteUrl = async (): Promise<void> => {
+    let text: string;
     try {
-      const text = (await navigator.clipboard.readText()) || "";
-      if (text) setUrlValue(text.trim());
+      text = (await readClipboardText()).trim();
     } catch (err) {
       log.warn("browse-view", "clipboard read failed:", err);
+      showBanner(t("browse.searchAndGo.pasteError", { msg: errorMessage(err) }));
+      return;
     }
+    if (!text) {
+      showBanner(t("browse.searchAndGo.pasteEmpty"));
+      return;
+    }
+    setUrlValue(text);
   };
 
   const toggleSearchGo = (): void => {

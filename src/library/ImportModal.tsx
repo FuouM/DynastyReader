@@ -8,6 +8,7 @@ import {
 import { t } from "../i18n";
 import { showBanner } from "../stores/topbar";
 import { errorMessage } from "../utils/formatting";
+import { readClipboardText } from "../lib/clipboard";
 import { Modal, Button, Select, InputField, Icon, type SelectOption } from "soulwindow/solid";
 import { CheckIcon, ClipboardIcon, WarningIcon } from "../components/icons";
 import { validateAndParseImport, executeImport } from "../db/import.repo";
@@ -93,15 +94,13 @@ export function ImportModal(props: ImportModalProps) {
 
   const handlePaste = async (): Promise<void> => {
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.readText) {
-        const text = await navigator.clipboard.readText();
-        if (text) {
-          setRawText(text.trim());
-        }
+      const text = await readClipboardText();
+      if (text) {
+        setRawText(text.trim());
       }
     } catch (err) {
       const msg = errorMessage(err);
-      showBanner(t("library.exportCopyError", { msg }));
+      showBanner(t("library.importPasteError", { msg }));
     }
   };
 

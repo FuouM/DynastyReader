@@ -11,6 +11,7 @@ import { showBanner } from "../stores/topbar";
 import { t } from "../i18n";
 import { errorMessage, canonicalUrl } from "../utils/formatting";
 import { openExternal } from "../api/navigation";
+import { writeClipboardText } from "../lib/clipboard";
 import type { ChapterPage } from "../types/api";
 import { Button, Icon } from "soulwindow/solid";
 import {
@@ -86,7 +87,7 @@ export function ReaderActions(props: ReaderActionsProps) {
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(chapterUrl());
+      await writeClipboardText(chapterUrl());
       setCopied(true);
       showBanner(t("reader.toolbar.copiedLinkBanner"));
       resetCopied();

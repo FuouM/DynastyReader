@@ -8,6 +8,7 @@ import {
 import { t } from "../i18n";
 import { showBanner } from "../stores/topbar";
 import { errorMessage, formatBytes } from "../utils/formatting";
+import { writeClipboardText } from "../lib/clipboard";
 import { Modal, Button, Select, Icon, type SelectOption } from "soulwindow/solid";
 import { CheckIcon, ClipboardIcon } from "../components/icons";
 import { fetchAndFormatExport, type ExportScope, type ExportFormat, type ExportCounts } from "../db/export.repo";
@@ -130,11 +131,12 @@ export function ExportModal(props: ExportModalProps) {
     if (!text) return;
 
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else if (textareaRef) {
+      try {
+        await writeClipboardText(text);
+      } catch (err) {
+        if (!textareaRef) throw err;
         textareaRef.select();
-        document.execCommand("copy");
+        if (!document.execCommand("copy")) throw err;
       }
       flashCopied();
 
