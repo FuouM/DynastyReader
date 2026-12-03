@@ -1,7 +1,9 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+
+import { createAsyncResource } from "../lib/async-resource";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { makeEventListener } from "@solid-primitives/event-listener";
+import { addListener } from "../lib/dom-listen";
 import { navigate, dbReady, route, setSessionTab } from "../stores/router";
 import { getLocalSeries, notifyLocalChanged } from "../db/local.repo";
 import type { LocalSeriesRow } from "../db/local.repo";
@@ -29,7 +31,7 @@ export function LocalPane(props: LibraryPaneProps) {
   // Defer the first fetch until migrations have run; otherwise the resource
   // fires during bootstrap's render-before-init window and throws
   // "no such table: local_series" before v4 is applied.
-  const [data, { refetch }] = createResource(
+  const [data, { refetch }] = createAsyncResource(
     () => (dbReady() ? tick() : undefined),
     async () => getLocalSeries(),
   );
@@ -54,7 +56,7 @@ export function LocalPane(props: LibraryPaneProps) {
 
   let importListenMounted = true;
   let importUnlisten: UnlistenFn | null = null;
-  onMount(() => {
+  {
     void listen<ImportProgressPayload>("local://import-progress", (event) => {
       if (event.payload) setImportProgress(event.payload);
     })
@@ -63,7 +65,7 @@ export function LocalPane(props: LibraryPaneProps) {
         else fn();
       })
       .catch(() => {});
-  });
+  }
   onCleanup(() => {
     importListenMounted = false;
     importUnlisten?.();
@@ -114,15 +116,18 @@ export function LocalPane(props: LibraryPaneProps) {
   );
 
   // Click outside to close import menu
-  createEffect(() => {
-    if (!importMenuOpen()) return;
-    const handle = (ev: MouseEvent) => {
-      if (importMenuRef && !importMenuRef.contains(ev.target as Node)) {
-        setImportMenuOpen(false);
-      }
-    };
-    makeEventListener(document, "click", handle);
-  });
+  createEffect(
+    () => importMenuOpen(),
+    (menuOpen) => {
+      if (!menuOpen) return;
+      const handle = (ev: MouseEvent) => {
+        if (importMenuRef && !importMenuRef.contains(ev.target as Node)) {
+          setImportMenuOpen(false);
+        }
+      };
+      return addListener(document, "click", handle);
+    },
+  );
 
   props.register({
     reset: () => setTick((v) => v + 1),

@@ -6,7 +6,8 @@
  * - HistoryPane: Reading history with page progress and bulk delete
  */
 
-import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { navigate } from "../stores/router";
 import { showBanner } from "../stores/topbar";
 import { activeProvider } from "../stores/provider";
@@ -420,11 +421,7 @@ function FollowedSeriesRowCard(props: {
   onToggleSelect?: () => void;
   onLongPress?: () => void;
 }) {
-  const [cover, setCover] = createSignal(props.row.cover);
-
-  createEffect(() => {
-    setCover(props.row.cover);
-  });
+  const [cover, setCover] = createSignal(() => props.row.cover);
 
   const hydrate = async () => {
     try {
@@ -438,11 +435,16 @@ function FollowedSeriesRowCard(props: {
     }
   };
 
-  createEffect(() => {
-    const c = cover();
-    if (c && (c.includes("/") || c.includes("\\"))) return;
-    void hydrate();
-  });
+  createEffect(
+    () => {
+      const c = cover();
+      return !(c && (c.includes("/") || c.includes("\\")));
+    },
+    (needsHydrate) => {
+      if (needsHydrate) void hydrate();
+    },
+  );
+
 
   const handleCoverError = async () => {
     await updateFollowedSeriesCover(props.row.permalink, null, false);

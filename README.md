@@ -61,7 +61,7 @@ DynastyReader targets desktop and mobile platforms, but has been verified specif
 - **HTTP Client**: Reqwest (`rustls-tls` with `webpki-roots` for pure-Rust TLS across platforms, HTTP/2 connection pooling, ETag revalidation)
 - **Database**: SQLite 3 via `rusqlite` (bundled, WAL mode, pooled connections, online backup, native SQLite authorizer)
 - **Image Engine**: `image` crate (WebP transcoding, accelerated decoders) and `webp`
-- **Frontend**: TypeScript, Vite 6, SolidJS (fine-grained reactive signals and stores), Vitest for unit tests
+- **Frontend**: TypeScript, Vite 8, SolidJS 2 (fine-grained reactive signals and stores), Vitest for unit tests
 - **Styling**: [SoulWindow](https://github.com/FuouM/soulwindow) design system (shared tokens, themes, and Solid components) with app-level CSS layered on top; Flat Dark, Light, High-Contrast, and retro Windows 7 Aero themes, alongside customizable accent color presets
 - **Haptics & Touch**: Native platform haptic vibration engine and touch overscroll physics
 - **Icons**: Bootstrap Icons font

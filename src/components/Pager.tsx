@@ -3,7 +3,8 @@
  * Icon-only First, Previous, Page N of Total with Jump-to-Page input & Go, Next, and Last.
  */
 
-import { createSignal, createEffect } from "solid-js";
+import { createSignal } from "solid-js";
+
 import { t } from "../i18n";
 import {
   ChevronLeftIcon,
@@ -22,11 +23,8 @@ export interface PagerProps {
 }
 
 export function Pager(props: PagerProps) {
-  const [jumpValue, setJumpValue] = createSignal<string>(String(props.currentPage));
-
-  createEffect(() => {
-    setJumpValue(String(props.currentPage));
-  });
+  // Writable, and reset whenever the current page changes.
+  const [jumpValue, setJumpValue] = createSignal<string>(() => String(props.currentPage));
 
   const doJump = (): void => {
     const target = parseInt(jumpValue(), 10);

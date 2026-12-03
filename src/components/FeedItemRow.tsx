@@ -11,7 +11,8 @@
  *  - Actions: Bookmark toggle, Add to collection, Open in browser
  */
 
-import { createEffect, createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { navigate } from "../stores/router";
 import { showBanner } from "../stores/topbar";
 import { decodeEntities, errorMessage, slugify, canonicalUrl } from "../utils/formatting";
@@ -61,21 +62,14 @@ export function FeedItemRow(props: FeedItemRowProps) {
   const isFullyCached = () => props.isFullyCached ?? false;
   const isRead = () => props.isRead ?? false;
   const isFollowed = () => props.isFollowed ?? false;
-  const [bookmarked, setBookmarked] = createSignal(props.isBookmarked ?? false);
+  // Follows the isBookmarked prop when given; otherwise looked up once and toggled locally.
+  const [bookmarked, setBookmarked] = createSignal(() => props.isBookmarked ?? false);
+  if (untrack(() => props.isBookmarked) === undefined) {
+    void getBookmark(untrack(ch).permalink).then((bm) => {
+      if (bm) setBookmarked(true);
+    });
+  }
 
-  createEffect(() => {
-    if (props.isBookmarked !== undefined) {
-      setBookmarked(props.isBookmarked);
-    }
-  });
-
-  onMount(() => {
-    if (props.isBookmarked === undefined) {
-      void getBookmark(ch().permalink).then((bm) => {
-        if (bm) setBookmarked(true);
-      });
-    }
-  });
 
   const rawTags = createMemo<SeriesTag[]>(() =>
     (ch().tags ?? []).map((t) => ({

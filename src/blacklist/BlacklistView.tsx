@@ -4,7 +4,8 @@
  *  - blacklisted series list with navigate / open-external / remove
  */
 
-import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
 import { navigate, canGoBack, goBack } from "../stores/router";
 import { setActions, showBanner } from "../stores/topbar";
 import { activeProvider } from "../stores/provider";
@@ -50,7 +51,7 @@ export function BlacklistView(props: { initialTab?: "blacklist" | "whitelist" })
     props.initialTab ?? "blacklist",
   );
   const [searchQuery, setSearchQuery] = createSignal("");
-  const [allTagsResource] = createResource(
+  const [allTagsResource] = createAsyncResource(
     () => (activeProvider() === "mangadex" && activeTab() === "whitelist" ? true : undefined),
     () => getTags(false),
   );
@@ -80,7 +81,7 @@ export function BlacklistView(props: { initialTab?: "blacklist" | "whitelist" })
       })
       .slice(0, 15);
   });
-  const [data, { refetch }] = createResource<BlacklistedSeries[]>(() =>
+  const [data, { refetch }] = createAsyncResource<BlacklistedSeries[]>(() =>
     getBlacklistedSeries(),
   );
   const showSpinner = useDelayedSpinner(() => data.loading);
@@ -103,22 +104,26 @@ export function BlacklistView(props: { initialTab?: "blacklist" | "whitelist" })
     void refetch();
   };
 
-  createEffect(() => {
-    if (data() === undefined) return;
-    setActions(
-      <BackRefreshActions
-        backLabel={canGoBack() ? t("common.back") : t("blacklist.backToLibrary")}
-        onBack={() => {
-          if (canGoBack()) {
-            goBack();
-          } else {
-            navigate({ view: "library" });
-          }
-        }}
-        onRefresh={() => void refetch()}
-      />,
-    );
-  });
+  createEffect(
+    () => data() !== undefined,
+    (loaded) => {
+      if (!loaded) return;
+      setActions(() => (
+        <BackRefreshActions
+          backLabel={canGoBack() ? t("common.back") : t("blacklist.backToLibrary")}
+          onBack={() => {
+            if (canGoBack()) {
+              goBack();
+            } else {
+              navigate({ view: "library" });
+            }
+          }}
+          onRefresh={() => void refetch()}
+        />
+      ));
+    },
+  );
+
 
   return (
     <div

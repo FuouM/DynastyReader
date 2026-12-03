@@ -7,7 +7,8 @@
  * Overscroll and Tap-zone HUDs are delegated to their dedicated components.
  */
 
-import { createEffect, Show, type JSX } from "solid-js";
+import { createEffect, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ReaderSession } from "./reader-session";
 import { useReader } from "./reader-context";
 import { spreadIndexOf } from "./reader-spread";
@@ -24,8 +25,9 @@ export function ReaderViewport(props: { session?: ReaderSession; children?: JSX.
 
 
   // Warm upcoming cached images across page turns & scrolling
-  createEffect(() => {
-    if (!isReaderPrefetchEnabled()) return;
+  createEffect(
+    (): [number, string][] => {
+    if (!isReaderPrefetchEnabled()) return [];
     const cur = s.currentIndex();
     const isSpread = s.isSpread();
     const spreads = s.spreads();
@@ -46,20 +48,27 @@ export function ReaderViewport(props: { session?: ReaderSession; children?: JSX.
       }
       if (cur > 0 && cached[cur - 1]) toWarm.add(cur - 1);
     }
+    const probes: [number, string][] = [];
     for (const idx of toWarm) {
       const p = cached[idx];
       if (!p) continue;
       if (s.pageDimensions[0][idx]) continue;
-      s.probePageDimensions(idx, p);
+      probes.push([idx, p]);
     }
-  });
+    return probes;
+    },
+    (probes) => {
+      for (const [idx, p] of probes) s.probePageDimensions(idx, p);
+    },
+  );
+
   return (
     <div
       id="ds-reader-viewport"
       ref={(el) => {
         s.viewportEl = el;
       }}
-      classList={{
+      class={{
         horizontal: s.isHorizontal(),
         rtl: s.isHorizontal() && s.direction() === "rtl",
         ltr: s.isHorizontal() && s.direction() === "ltr",

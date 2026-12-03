@@ -11,8 +11,7 @@ export function BottomNav() {
       <nav id="ds-bottom-nav" aria-label={t("bottomNav.ariaLabel")}>
         <button
           type="button"
-          class="win-button ds-bn-tab"
-          classList={{ active: route().view === "browse" }}
+          class={["win-button ds-bn-tab", { active: route().view === "browse" }]}
           onClick={() => navigate({ view: "browse" })}
           aria-current={route().view === "browse" ? "page" : undefined}
         >
@@ -21,8 +20,7 @@ export function BottomNav() {
         </button>
         <button
           type="button"
-          class="win-button ds-bn-tab"
-          classList={{ active: route().view === "library" }}
+          class={["win-button ds-bn-tab", { active: route().view === "library" }]}
           onClick={() => navigate({ view: "library" })}
           aria-current={route().view === "library" ? "page" : undefined}
         >
@@ -32,8 +30,7 @@ export function BottomNav() {
         <Show when={sessionTab() !== null}>
           <button
             type="button"
-            class="win-button ds-bn-tab ds-bn-manga-tab"
-            classList={{ active: isInMangaView() }}
+            class={["win-button ds-bn-tab ds-bn-manga-tab", { active: isInMangaView() }]}
             onClick={() => {
               const tab = sessionTab();
               if (tab) navigate(tab.route);

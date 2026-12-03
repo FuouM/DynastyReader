@@ -4,7 +4,8 @@
  */
 
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+
 import type { ChapterRef } from "../types/routes";
 import type { ReadingDirection } from "../types/reader";
 import { decodeEntities } from "../utils/formatting";
@@ -69,8 +70,7 @@ export function ReaderOverscrollOverlay(props: ReaderOverscrollOverlayProps) {
 
         {/* Real-time Finger Tracking Circle */}
         <div
-          class="ds-overscroll-finger-circle"
-          classList={{ "ds-snap-ready": g().ready }}
+          class={["ds-overscroll-finger-circle", { "ds-snap-ready": g().ready }]}
           style={{
             transform: `translate3d(calc(${g().fingerX}px - 50%), calc(${g().fingerY}px - 50%), 0)`,
           }}
@@ -92,8 +92,7 @@ export function ReaderOverscrollOverlay(props: ReaderOverscrollOverlayProps) {
 
         {/* Adaptive Lock Target Circle */}
         <div
-          class="ds-overscroll-target-ring"
-          classList={{ "ds-snap-ready": g().ready }}
+          class={["ds-overscroll-target-ring", { "ds-snap-ready": g().ready }]}
           style={{
             transform: `translate3d(calc(${g().targetX}px - 50%), calc(${g().targetY}px - 50%), 0)`,
           }}
@@ -124,19 +123,19 @@ export function ReaderTapZoneGuide(props: ReaderTapZoneGuideProps) {
 
   return (
     <div class="ds-tap-zone-guide">
-      <div class="ds-tap-zone ds-tap-zone-side" classList={{ "is-active": props.guide.activeZone === "left" }}>
+      <div class={["ds-tap-zone ds-tap-zone-side", { "is-active": props.guide.activeZone === "left" }]}>
         <div class="ds-tap-zone-pill">
           {leftIcon()}
           <span>{leftLabel()}</span>
         </div>
       </div>
-      <div class="ds-tap-zone ds-tap-zone-center" classList={{ "is-active": props.guide.activeZone === "center" }}>
+      <div class={["ds-tap-zone ds-tap-zone-center", { "is-active": props.guide.activeZone === "center" }]}>
         <div class="ds-tap-zone-pill">
           <Icon name="layout-text-window" />
           <span>{t("reader.tapZones.toggleMenu")}</span>
         </div>
       </div>
-      <div class="ds-tap-zone ds-tap-zone-side" classList={{ "is-active": props.guide.activeZone === "right" }}>
+      <div class={["ds-tap-zone ds-tap-zone-side", { "is-active": props.guide.activeZone === "right" }]}>
         <div class="ds-tap-zone-pill">
           <span>{rightLabel()}</span>
           {rightIcon()}
@@ -178,15 +177,18 @@ export function ReaderDirectionHint(props: ReaderDirectionHintProps) {
     setVisible(false);
   };
 
-  createEffect(() => {
-    const permalink = props.permalink;
-    const dir = props.readingDirection;
-    const isHoriz = props.isHorizontal;
-    const tick = props.triggerTick ?? 0;
-
-    if (!isHoriz) {
-      dismiss();
-      return;
+  createEffect(
+    () => ({
+      permalink: props.permalink,
+      dir: props.readingDirection,
+      isHoriz: props.isHorizontal,
+      tick: props.triggerTick ?? 0,
+      pageIndex: props.pageIndex,
+    }),
+    ({ permalink, dir, isHoriz, tick, pageIndex }) => {
+      if (!isHoriz) {
+        dismiss();
+        return;
     }
 
     // Explicit manual trigger (e.g. reverse swipe on page 1)
@@ -201,7 +203,7 @@ export function ReaderDirectionHint(props: ReaderDirectionHintProps) {
       const isDirChanged = lastDirection !== null && lastDirection !== dir;
       lastPermalink = permalink;
       lastDirection = dir;
-      if ((isFirstLoad || isDirChanged) && props.pageIndex === 0) {
+      if ((isFirstLoad || isDirChanged) && pageIndex === 0) {
         showHint(2400);
       }
     } else if (permalink && dir !== lastDirection) {
@@ -209,16 +211,17 @@ export function ReaderDirectionHint(props: ReaderDirectionHintProps) {
       lastDirection = dir;
       showHint(2400);
     }
-  });
+    },
+  );
 
-  onMount(() => {
+  {
     const onUserAction = () => dismiss();
     makeEventListener(window, "pointerdown", onUserAction, { passive: true, capture: true });
     makeEventListener(window, "keydown", onUserAction, { passive: true, capture: true });
     onCleanup(() => {
       clearTimeout(hideTimer);
     });
-  });
+  }
 
   const isRtl = () => props.readingDirection === "rtl";
 

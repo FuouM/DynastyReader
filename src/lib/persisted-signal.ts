@@ -37,7 +37,8 @@ function getStorage(): Storage {
  * the local mirror in one step.
  */
 export function usePersistedSetting<T>(getter: () => T, setter: (v: T) => unknown) {
-  const [val, setVal] = createSignal(getter());
+  // Follows the module signal; `set` writes through to it and updates the mirror at once.
+  const [val, setVal] = createSignal<T>(() => getter());
   const set = (next: T) => {
     setter(next);
     setVal(() => next);
@@ -68,7 +69,7 @@ export function persistedSignal<T>(
   options: PersistedSignalOptions<T>,
 ): Signal<T> {
   const isStringType = typeof defaultValue === "string";
-  const opts: PersistenceOptions<T, undefined> = {
+  const opts: PersistenceOptions<Signal<T>, undefined> = {
     name: options.name,
     storage: getStorage(),
   };
@@ -132,5 +133,6 @@ export function persistedSignal<T>(
 
     return val;
   };
-  return makePersisted(createSignal<T>(defaultValue), opts);
+  const [get, set] = makePersisted<T>(createSignal<T>(defaultValue as Exclude<T, Function>), opts);
+  return [get, set] as Signal<T>;
 }

@@ -6,16 +6,8 @@
  *  - granular cached-works list with filter + sort and per-series delete
  */
 
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  onCleanup,
-  onMount,
-  For,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, onSettled, For, Show } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
 import { debounce } from "@solid-primitives/scheduled";
 import { navigate, canGoBack, goBack, setSessionTab } from "../stores/router";
 import { setActions, showBanner } from "../stores/topbar";
@@ -60,12 +52,12 @@ import { IntegrityModal } from "./IntegrityModal";
 
 export function CacheView() {
   const [traffic, setTraffic] = createSignal<SessionTraffic>(getSessionTraffic());
-  onMount(() => {
-    const unsub = subscribeSessionTraffic((t) => setTraffic(t));
-    onCleanup(unsub);
-  });
+  // The subscription reports the current value at once, so it starts after setup (writes are
+  // not allowed during it).
+  onSettled(() => subscribeSessionTraffic((t) => setTraffic(t)));
 
-  const [data, { refetch }] = createResource(activeProvider, async (provider) => {
+
+  const [data, { refetch }] = createAsyncResource(activeProvider, async (provider) => {
     const adapter = getProvider(provider);
     if (provider === "mangadex") {
       const [mdxStats, dbStats, rows] = await Promise.all([
@@ -225,32 +217,37 @@ export function CacheView() {
     return { visibleGroups, visibleOrphans };
   });
 
-  createEffect(() => {
-    const pages = totalPages();
-    if (currentPage() > pages) setCurrentPage(pages);
-  });
+  createEffect(
+    () => ({ pages: totalPages(), current: currentPage() }),
+    ({ pages, current }) => {
+      if (current > pages) setCurrentPage(pages);
+    },
+  );
 
   const totalBytes = createMemo(() =>
     filteredRows().reduce((acc: number, r: FullyCachedChapterRow) => acc + r.totalSizeBytes, 0),
   );
 
   // Publish the Back + Refresh top-bar actions once data is ready.
-  createEffect(() => {
-    if (data() === undefined) return;
-    setActions(
-      <BackRefreshActions
-        backLabel={canGoBack() ? t("common.back") : t("cache.backToLibrary")}
-        onBack={() => {
-          if (canGoBack()) {
-            goBack();
-          } else {
-            navigate({ view: "library" });
-          }
-        }}
-        onRefresh={() => void refetch()}
-      />
-    );
-  });
+  createEffect(
+    () => data() !== undefined,
+    (ready) => {
+      if (!ready) return;
+      setActions(() => (
+        <BackRefreshActions
+          backLabel={canGoBack() ? t("common.back") : t("cache.backToLibrary")}
+          onBack={() => {
+            if (canGoBack()) {
+              goBack();
+            } else {
+              navigate({ view: "library" });
+            }
+          }}
+          onRefresh={() => void refetch()}
+        />
+      ));
+    },
+  );
 
   return (
     <div

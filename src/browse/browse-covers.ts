@@ -297,13 +297,19 @@ export function useCoverHydration(
   active: Accessor<boolean>,
   data: Accessor<unknown>,
 ): void {
-  createEffect(() => {
-    const el = host();
-    const isActive = active();
-    const enabled = coversEnabledSignal();
-    const loaded = data();
-    if (!el || !isActive || !enabled || !loaded) return;
-    browseCovers.beginPage(el);
-    browseCovers.reobserveUnloadedCovers(el);
-  });
+  createEffect(
+    () => {
+      const el = host();
+      const isActive = active();
+      const enabled = coversEnabledSignal();
+      const loaded = data();
+      return el && isActive && enabled && loaded ? { el, loaded } : null;
+    },
+    (v) => {
+      if (!v) return;
+      browseCovers.beginPage(v.el);
+      browseCovers.reobserveUnloadedCovers(v.el);
+    },
+  );
+
 }

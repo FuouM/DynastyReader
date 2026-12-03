@@ -14,8 +14,8 @@
  * remounts per route.
  */
 
-import { createEffect, lazy, onCleanup, onMount, Show, Suspense, ErrorBoundary, type Component } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { createEffect, lazy, onCleanup, Show, Loading, Errored, type Component } from "solid-js";
+import { Dynamic } from "@solidjs/web";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { route, routeTitle, navigate, isPersistentView, canGoBack, goBack } from "./stores/router";
 import { setTitle } from "./stores/topbar";
@@ -28,7 +28,7 @@ import { GlobalShortcuts } from "./hotkeys/GlobalShortcuts";
 import { HotkeyCheatsheetModal } from "./components/HotkeyCheatsheetModal";
 import { BrowseView } from "./browse/BrowseView";
 import { LibraryView } from "./library/LibraryView";
-import { Loading, ErrorRetryRow, setLabels } from "soulwindow/solid";
+import { Loading as Spinner, ErrorRetryRow, setLabels } from "soulwindow/solid";
 import { errorMessage } from "./utils/formatting";
 import { t, getRandomLoadingMessage } from "./i18n";
 import type { ViewName, Route } from "./types/routes";
@@ -51,8 +51,8 @@ const viewComponents: Record<ViewName, Component<{ route: Route }>> = {
 
 export function App() {
   // SoulWindow components say a few words of their own; follow the active locale.
-  createEffect(() => {
-    setLabels({
+  createEffect(
+    () => ({
       close: t("common.close"),
       clear: t("common.clear"),
       retry: t("common.retry"),
@@ -61,30 +61,38 @@ export function App() {
       expandSection: t("common.expandSection"),
       collapseSection: t("common.collapseSection"),
       loading: t("common.loadingLabel"),
-    });
-  });
-  createEffect(() => {
-    const r = route();
-    setTitle(routeTitle(r));
-  });
-  createEffect(() => {
-    const mobile = isMobile();
-    if (typeof document !== "undefined") {
-      if (mobile) {
-        document.documentElement.setAttribute("data-mobile", "1");
-        document.body.setAttribute("data-mobile", "1");
-      } else {
-        document.documentElement.removeAttribute("data-mobile");
-        document.body.removeAttribute("data-mobile");
-      }
+    }),
+    (labels) => {
+      setLabels(labels);
+    },
+  );
+  createEffect(
+    () => routeTitle(route()),
+    (title) => {
+      setTitle(title);
+    },
+  );
+  createEffect(
+    () => isMobile(),
+    (mobile) => {
+      if (typeof document !== "undefined") {
+        if (mobile) {
+          document.documentElement.setAttribute("data-mobile", "1");
+          document.body.setAttribute("data-mobile", "1");
+        } else {
+          document.documentElement.removeAttribute("data-mobile");
+          document.body.removeAttribute("data-mobile");
+        }
     }
     sw.setDensity(mobile ? "touch" : "comfortable");
-  });
-  createEffect(() => {
-    const inReader = route().view === "reader";
-    const hidePref = isHideStatusBarEnabled();
-    syncReaderStatusBar(inReader, hidePref);
-  });
+    },
+  );
+  createEffect(
+    () => ({ inReader: route().view === "reader", hidePref: isHideStatusBarEnabled() }),
+    ({ inReader, hidePref }) => {
+      syncReaderStatusBar(inReader, hidePref);
+    },
+  );
 
   onCleanup(() => {
     syncReaderStatusBar(false, false);
@@ -94,7 +102,9 @@ export function App() {
     }
   });
 
-  onMount(() => {
+  // Window listeners: makeEventListener removes them when the app unmounts (it registers an
+  // onCleanup, so it runs in the component body, not in onSettled).
+  {
     const handleBack = (ev: Event) => {
       ev.preventDefault();
       if (canGoBack()) goBack();
@@ -130,7 +140,7 @@ export function App() {
     };
     makeEventListener(window, "touchend", handleTouchRelease, { passive: true });
     makeEventListener(window, "touchcancel", handleTouchRelease, { passive: true });
-  });
+  }
   return (
     <div
       id="ds-root"
@@ -144,29 +154,29 @@ export function App() {
       <HotkeyCheatsheetModal />
       <a href="#ds-main-content" class="ds-skip-link">{t("common.skipToContent")}</a>
       <Topbar />
-      <main id="ds-main-content" tabIndex={-1}>
+      <main id="ds-main-content" tabindex={-1}>
       <div id="ds-view">
-        <ErrorBoundary
+        <Errored
           fallback={(err, reset) => (
             <div class="ds-flex-center ds-fill ds-p-8">
-              <ErrorRetryRow message={errorMessage(err)} onRetry={reset} />
+              <ErrorRetryRow message={errorMessage(err())} onRetry={reset} />
             </div>
           )}
         >
-          <div id="ds-pane-browse" classList={{ "ds-pane-hidden": route().view !== "browse" }}>
+          <div id="ds-pane-browse" class={{ "ds-pane-hidden": route().view !== "browse" }}>
             <BrowseView />
           </div>
-          <div id="ds-pane-library" classList={{ "ds-pane-hidden": route().view !== "library" }}>
+          <div id="ds-pane-library" class={{ "ds-pane-hidden": route().view !== "library" }}>
             <LibraryView />
           </div>
           <Show when={!isPersistentView()}>
-            <div id="ds-pane-dynamic" classList={{ "ds-pane-dynamic--reader": route().view === "reader" }}>
-              <Suspense fallback={<Loading message={getRandomLoadingMessage()} />}>
+            <div id="ds-pane-dynamic" class={{ "ds-pane-dynamic--reader": route().view === "reader" }}>
+              <Loading fallback={<Spinner message={getRandomLoadingMessage()} />}>
                 <Dynamic component={viewComponents[route().view]} route={route()} />
-              </Suspense>
+              </Loading>
             </div>
           </Show>
-        </ErrorBoundary>
+        </Errored>
       </div>
       </main>
       <BottomNav />

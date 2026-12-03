@@ -2,7 +2,7 @@
  * Reader view entry: mounts the reactive Solid reader island.
  */
 
-import { onCleanup, onMount, Show } from "solid-js";
+import { onCleanup, onSettled, Show } from "solid-js";
 import type { Route } from "../types/routes";
 import { ReaderSession } from "./reader-session";
 import { ReaderProvider } from "./reader-context";
@@ -31,7 +31,7 @@ function ReaderViewInner(props: { permalink: string; route: Route }) {
   useReaderShortcuts(session);
   useReaderWheel(session);
 
-  onMount(() => {
+  onSettled(() => {
     void session.init();
   });
   onCleanup(() => session.dispose());
@@ -64,9 +64,7 @@ function ReaderViewInner(props: { permalink: string; route: Route }) {
             session.containerEl = el;
           }}
           id="ds-reader-container"
-          class={`fit-${session.fitMode()}`}
-          style={{ "--ds-zoom-scale": session.zoomScale() }}
-          classList={{
+          class={[`fit-${session.fitMode()}`, {
             "ds-fullscreen": session.isFullscreen(),
             "ds-dark": theme() !== "light",
             "ds-restoring": session.restoring(),
@@ -74,7 +72,8 @@ function ReaderViewInner(props: { permalink: string; route: Route }) {
             "is-scroll-locked": session.scrollLock(),
             "is-long-strip": session.isLongStrip(),
             "ds-hide-page-badge-with-toolbar": isHidePageBadgeWithToolbarEnabled(),
-          }}
+          }]}
+          style={{ "--ds-zoom-scale": session.zoomScale() }}
         >
           <ReaderToolbar session={session} />
           <ReaderViewport session={session}>

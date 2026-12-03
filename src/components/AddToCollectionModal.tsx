@@ -5,7 +5,8 @@
  * Port of `add-to-collection-modal.ts`.
  */
 
-import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { t } from "../i18n";
 import { errorMessage } from "../utils/formatting";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -50,12 +51,15 @@ function AddToCollectionModal(props: AddToCollectionModalProps) {
   const [loadError, setLoadError] = createSignal(false);
   const [newName, setNewName] = createSignal("");
   const [creating, setCreating] = createSignal(false);
-  createEffect(() => {
-    if (props.open) {
-      setLoading(true);
-      void loadRows();
-    }
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (open) {
+        setLoading(true);
+        void loadRows();
+      }
+    },
+  );
 
   const loadRows = async (): Promise<void> => {
     try {
@@ -153,8 +157,9 @@ function AddToCollectionModal(props: AddToCollectionModalProps) {
             <div
               class={`ds-item ds-add-col-row${col.active ? " active" : ""}`}
               role="checkbox"
-              tabIndex={0}
-              aria-checked={col.active}
+              tabindex={0}
+              aria-checked={col.active ? "true" : "false"}
+
               onClick={() => void toggle(col)}
               onKeyDown={(ev) => {
                 if (ev.key === "Enter" || ev.key === " ") {

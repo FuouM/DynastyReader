@@ -5,7 +5,10 @@
  * Extracted from `BrowseFeed.tsx` for modularity.
  */
 
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, onSettled, Show } from "solid-js";
+
+
+import type { JSX } from "@solidjs/web";
 import { formatBytes, formatDateTime } from "../utils/formatting";
 import { t } from "../i18n";
 import { getSessionTraffic, subscribeSessionTraffic } from "../api/traffic";
@@ -45,12 +48,10 @@ export function BrowseFeedFooter(props: BrowseFeedFooterProps) {
   const [checkState, setCheckState] = createSignal<"idle" | "checking" | "ready" | "synced" | "failed">("idle");
 
   let cleanupScrollTop: (() => void) | null = null;
-  onMount(() => {
-    const unsub = subscribeSessionTraffic((t) => setTraffic(t));
-    onCleanup(() => {
-      unsub();
-      cleanupScrollTop?.();
-    });
+  // The subscription reports the current value at once, so it starts after setup.
+  onSettled(() => subscribeSessionTraffic((t) => setTraffic(t)));
+  onCleanup(() => {
+    cleanupScrollTop?.();
   });
 
   const handleCheck = async (): Promise<void> => {

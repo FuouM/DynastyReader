@@ -1,4 +1,3 @@
-import { createResizeObserver } from "@solid-primitives/resize-observer";
 import { isMobile } from "../stores/platform";
 import type { ReaderSession } from "./reader-session";
 import {
@@ -25,8 +24,9 @@ export function setupViewportResize(
   let lastIsLandscape = isMobile() && isLandscapeNow();
   let resizeRaf: number | null = null;
 
-  createResizeObserver(
-    () => vpEl,
+  // A plain observer, released through the session: this runs from onSettled, where
+  // Solid 2 forbids the onCleanup that createResizeObserver registers.
+  const observer = new ResizeObserver(
     () => {
       if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       resizeRaf = requestAnimationFrame(() => {
@@ -104,6 +104,7 @@ export function setupViewportResize(
       });
     },
   );
+  observer.observe(vpEl);
 
   const initTimer = window.setTimeout(() => {
     s.updateViewportHeight();
@@ -111,6 +112,7 @@ export function setupViewportResize(
   }, 0);
 
   s.onDispose(() => {
+    observer.disconnect();
     if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
     window.clearTimeout(initTimer);
   });

@@ -70,16 +70,20 @@ export function IntegrityModal(props: IntegrityModalProps) {
     }
   };
 
-  createEffect(() => {
-    if (props.open && stage() === "idle") {
-      void startScan();
-    } else if (!props.open) {
-      scanGeneration++;
-      setStage("idle");
-      setReport(null);
-      setRecoveryResult(null);
-    }
-  });
+  createEffect(
+    () => ({ open: props.open, idle: stage() === "idle" }),
+    ({ open, idle }) => {
+      if (open && idle) {
+        void startScan();
+      } else if (!open) {
+        scanGeneration++;
+        setStage("idle");
+        setReport(null);
+        setRecoveryResult(null);
+      }
+    },
+  );
+
 
   const handleRecover = async () => {
     const rep = report();

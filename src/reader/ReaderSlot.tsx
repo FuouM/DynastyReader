@@ -4,7 +4,8 @@
  * Port of `reader-slots.ts`' render helpers into a reactive JSX component.
  */
 
-import { createMemo, onCleanup, Show, type JSX } from "solid-js";
+import { createMemo, onCleanup, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ReaderSession } from "./reader-session";
 import { useReader } from "./reader-context";
 import type { SlotStateKind } from "./reader-queue";

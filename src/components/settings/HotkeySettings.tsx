@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { makeEventListener } from "@solid-primitives/event-listener";
+import { addListener } from "../../lib/dom-listen";
+
 import { t } from "../../i18n";
 import { Icon, InputField, IconText, Button } from "soulwindow/solid";
 import { AddIcon, RefreshIcon } from "../icons";
@@ -42,20 +43,24 @@ export function HotkeysSection(props: HotkeysSectionProps) {
     setIsRecordingHotkeys(false);
   };
 
-  createEffect(() => {
-    if (props.active === false) {
-      stopRecording();
-      setResetConfirm(false);
-      setSearch("");
-    }
-  });
+  createEffect(
+    () => props.active === false,
+    (inactive) => {
+      if (inactive) {
+        stopRecording();
+        setResetConfirm(false);
+        setSearch("");
+      }
+    },
+  );
 
   // Global key capture when recording a key combination
-  createEffect(() => {
-    const actionId = recordingActionId();
-    if (!actionId || props.active === false) {
-      setIsRecordingHotkeys(false);
-      return;
+  createEffect(
+    () => (props.active === false ? null : recordingActionId()),
+    (actionId) => {
+      if (!actionId) {
+        setIsRecordingHotkeys(false);
+        return;
     }
 
     setIsRecordingHotkeys(true);
@@ -95,8 +100,9 @@ export function HotkeysSection(props: HotkeysSectionProps) {
       stopRecording();
     };
 
-    makeEventListener(window, "keydown", onKeyDown, { capture: true });
-  });
+    return addListener(window, "keydown", onKeyDown, { capture: true });
+    },
+  );
 
   const categories = createMemo(() => {
     const cats: string[] = [];
@@ -264,7 +270,7 @@ export function HotkeysSection(props: HotkeysSectionProps) {
                                       <span
                                         class="ds-key-badge-remove"
                                         role="button"
-                                        tabIndex={0}
+                                        tabindex={0}
                                         aria-label={t("common.delete")}
                                         title={t("common.delete")}
                                         onClick={() => removeKeyFromHotkey(def.id, keyCombo)}

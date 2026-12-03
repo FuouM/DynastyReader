@@ -1,5 +1,5 @@
-import { createSignal, lazy, Show, Suspense } from "solid-js";
-import { Portal } from "solid-js/web";
+import { createSignal, lazy, Show, Loading } from "solid-js";
+import { Portal } from "@solidjs/web";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { route, navigate, switchProvider, closeSessionMangaTab, isInMangaView, sessionTab } from "../stores/router";
 import { title, banner, bannerAction, dismissBanner, actions } from "../stores/topbar";
@@ -68,8 +68,7 @@ export function Topbar() {
             {(tab) => (
               <button
                 type="button"
-                class="win-button ds-nav-tab ds-session-tab"
-                classList={{ active: isInMangaView() }}
+                class={["win-button ds-nav-tab ds-session-tab", { active: isInMangaView() }]}
                 title={tab().title}
                 onClick={() => navigate(tab().route)}
               >
@@ -90,8 +89,8 @@ export function Topbar() {
             {title()}
           </span>
           <div id="ds-topbar-right">
-            <Show when={actions() !== null}>
-              <div id="ds-actions">{actions()}</div>
+            <Show when={actions()}>
+              {(render) => <div id="ds-actions">{render()()}</div>}
             </Show>
             <div id="ds-topbar-tools">
               <Show when={!isOnline()}>
@@ -157,14 +156,14 @@ export function Topbar() {
         </div>
       </div>
       <Show when={settingsOpen()}>
-        <Suspense>
+        <Loading>
           <SettingsModal
             open={settingsOpen()}
             onClose={() => setSettingsOpen(false)}
             initialPage={settingsPage()}
             initialSection={settingsSection()}
           />
-        </Suspense>
+        </Loading>
       </Show>
       <Show when={banner() !== null}>
         <Portal mount={document.body}>
@@ -172,7 +171,7 @@ export function Topbar() {
             id="ds-banner"
             role="status"
             aria-live="polite"
-            classList={{ "ds-banner--mobile": isMobile(), "ds-banner--clickable": !!bannerAction() }}
+            class={{ "ds-banner--mobile": isMobile(), "ds-banner--clickable": !!bannerAction() }}
             style={{
               ...(uiScale() !== 1.0 ? { zoom: String(uiScale()) } : {}),
               ...(bannerAction() ? { cursor: "pointer" } : {}),

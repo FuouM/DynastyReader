@@ -58,15 +58,18 @@ export function CacheCeilingGroupBox(props: CacheCeilingGroupBoxProps) {
     return isNaN(num) || num <= 0 ? 0 : Math.round(num * (ceilingUnit() === "MB" ? MB : GB));
   };
 
-  createEffect(() => {
-    const b = cacheCeilingBytes();
-    if (!isMatchingPreset()) {
-      setIsCustomMode(true);
-    }
-    if (customInputBytes() !== b && b > 0) {
-      showBytesInInput(b);
-    }
-  });
+  createEffect(
+    () => ({ b: cacheCeilingBytes(), matching: isMatchingPreset(), typed: customInputBytes() }),
+    ({ b, matching, typed }) => {
+      if (!matching) {
+        setIsCustomMode(true);
+      }
+      if (typed !== b && b > 0) {
+        showBytesInInput(b);
+      }
+    },
+  );
+
 
   const handleDropdownChange = (val: string) => {
     if (val === "custom") {

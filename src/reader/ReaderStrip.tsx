@@ -23,7 +23,7 @@ export function ReaderStrip(props: ReaderStripProps) {
       ref={(el) => {
         s.stripEl = el;
       }}
-      classList={{
+      class={{
         rtl: s.isHorizontal() && s.direction() === "rtl",
         ltr: s.isHorizontal() && s.direction() === "ltr",
       }}
@@ -93,12 +93,11 @@ function SpreadSlot(props: { session: ReaderSession; group: SpreadGroup }) {
 
   return (
     <div
-      class="ds-spread-slot"
-      classList={{
+      class={["ds-spread-slot", {
         rtl: s.direction() === "rtl",
         ltr: s.direction() === "ltr",
         "ds-spread-single": single,
-      }}
+      }]}
       data-spread-index={props.group.spreadIndex}
       style={spreadStyle()}
       ref={(el) => {
@@ -107,12 +106,11 @@ function SpreadSlot(props: { session: ReaderSession; group: SpreadGroup }) {
       }}
     >
       <div
-        class="ds-spread-canvas"
-        classList={{
+        class={["ds-spread-canvas", {
           rtl: s.direction() === "rtl",
           ltr: s.direction() === "ltr",
           "ds-spread-single": single,
-        }}
+        }]}
       >
         <For each={props.group.pageIndices}>
           {(pageIndex, i) => (

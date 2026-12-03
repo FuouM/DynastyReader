@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import {
   cancelDownload,
   clearCompletedDownloads,
@@ -69,7 +69,7 @@ export function DownloadManager(props: { onComplete?: () => void }) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void refreshQueue();
   });
   const totalCount = () => items().length;
@@ -79,17 +79,13 @@ export function DownloadManager(props: { onComplete?: () => void }) {
   const allFailedCount = createMemo(() => items().filter((i) => i.status === "failed").length);
   const allCompletedCount = createMemo(() => items().filter((i) => i.status === "done").length);
 
-  createEffect(
-    on(
-      allCompletedCount,
-      (cur, prev) => {
-        if (prev !== undefined && cur > prev) {
-          props.onComplete?.();
-        }
-      },
-      { defer: true },
-    ),
-  );
+  let prevCompleted: number | undefined;
+  createEffect(allCompletedCount, (cur) => {
+    if (prevCompleted !== undefined && cur > prevCompleted) {
+      props.onComplete?.();
+    }
+    prevCompleted = cur;
+  });
 
   // Group items by Series, sorted by most recent activity
   const seriesGroups = createMemo(() => buildSeriesDownloadGroups(items(), activeProgress(), isPaused()));

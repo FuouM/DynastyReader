@@ -3,7 +3,8 @@
  * items containing blacklisted tags in "Trigger Warning" mode. Port of `trigger-warning.ts`.
  */
 
-import { For, createSignal, type JSX } from "solid-js";
+import { For, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { t } from "../i18n";
 import { Modal, Button, IconText } from "soulwindow/solid";
 import { WarningIcon, ExternalLinkIcon, BlacklistIcon } from "./icons";

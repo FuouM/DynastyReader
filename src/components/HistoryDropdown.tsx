@@ -3,7 +3,8 @@
  * Allows quick jumping to any previous or forward history entry.
  */
 
-import { createSignal, onCleanup, For, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { canGoBack, canGoForward, goBack, goForward, goBackTo, goForwardTo, historyBackStack, historyForwardStack, routeLabel } from "../stores/router";
 import { isMobile } from "../stores/platform";
 import { t, type TranslationKey } from "../i18n";
@@ -125,7 +126,7 @@ function HistoryDropdown(props: HistoryDropdownProps) {
               <div
                 class="ds-history-item ds-item"
                 role="button"
-                tabIndex={0}
+                tabindex={0}
                 onClick={() => selectItem(entry.index)}
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter" || ev.key === " ") {

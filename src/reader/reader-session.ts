@@ -7,7 +7,7 @@
  * delegated to reader-viewport.ts.
  */
 
-import { batch, createComponent, createRoot, createSignal, getOwner, runWithOwner } from "solid-js";
+import { createComponent, createSignal } from "solid-js";
 import { showBanner, setActions } from "../stores/topbar";
 import { convertFileSrc, fileDelete } from "../ipc";
 import { pageOutputPath } from "../api/navigation";
@@ -87,8 +87,6 @@ export class ReaderSession implements ReaderQueueHost, ReaderActionsController {
   /** Sticky MangaDex scanlator group id for adjacent chapter preference (Decision 3D). */
   readonly activeScanlatorGroup: () => string | null;
   readonly setActiveScanlatorGroup: (v: string | null) => void;
-  private actionsDispose: (() => void) | null = null;
-  private readonly sessionOwner = getOwner();
   constructor(route: Route) {
     this.route = route;
     this.permalink = route.chapterPermalink ?? "";
@@ -97,7 +95,7 @@ export class ReaderSession implements ReaderQueueHost, ReaderActionsController {
     if (route.chapterTitle) this.setChapterTitle(route.chapterTitle);
     if (route.seriesPermalink) this.setSeriesPermalink(route.seriesPermalink);
     if (route.seriesName) this.setSeriesName(route.seriesName);
-    const [scanlatorGroup, setScanlatorGroup] = createSignal<string | null>(null);
+    const [scanlatorGroup, setScanlatorGroup] = createSignal<string | null>(null, { ownedWrite: true });
     this.activeScanlatorGroup = scanlatorGroup;
     this.setActiveScanlatorGroup = setScanlatorGroup;
     this.queue = new ReaderQueue(this);
@@ -195,10 +193,6 @@ export class ReaderSession implements ReaderQueueHost, ReaderActionsController {
     // Drop all slot DOM refs so detached elements are not pinned (RD-H1).
     this.slotEls.length = 0;
     this.spreadSlotEls.length = 0;
-    if (this.actionsDispose) {
-      this.actionsDispose();
-      this.actionsDispose = null;
-    }
     setActions(null);
   }
 
@@ -338,35 +332,35 @@ export class ReaderSession implements ReaderQueueHost, ReaderActionsController {
     this.persistence.lastPersistedIndex = v;
   }
 
-  /** Update the page index and show an end-of-chapter banner if we just crossed the boundary. */
-  private updateIndexAndNotifyEnd(index: number): void {
-    batch(() => {
-      const wasAtEnd = this.atEnd();
-      const isNowAtEnd = this.pages().length > 0 && (
-        this.isSpread() && this.spreads().length > 0
-          ? spreadIndexOf(this.spreads(), index) >= this.spreads().length - 1
-          : index >= this.pages().length - 1
-      );
-      this.setCurrentIndex(index);
-      this.setAtEnd(isNowAtEnd);
-      if (!wasAtEnd && isNowAtEnd && this.pages().length > 1 && !this.loading()) {
-        const list = this.chapterList();
-        const curIdx = list.findIndex((c) => c.permalink === this.permalink);
-        const nextCh = curIdx >= 0 && curIdx < list.length - 1 ? list[curIdx + 1] : null;
-        if (nextCh) {
-          showBanner(t("reader.session.endOfChapterNext", { title: nextCh.title }));
-        } else {
-          showBanner(t("reader.session.endOfChapter"));
-        }
+  /** Update the page index and show an end-of-chapter banner if we just crossed the boundary.
+   * Returns whether the index is now at the end (the `atEnd` signal reads the old value until flush). */
+  private updateIndexAndNotifyEnd(index: number): boolean {
+    const wasAtEnd = this.atEnd();
+    const isNowAtEnd = this.pages().length > 0 && (
+      this.isSpread() && this.spreads().length > 0
+        ? spreadIndexOf(this.spreads(), index) >= this.spreads().length - 1
+        : index >= this.pages().length - 1
+    );
+    this.setCurrentIndex(index);
+    this.setAtEnd(isNowAtEnd);
+    if (!wasAtEnd && isNowAtEnd && this.pages().length > 1 && !this.loading()) {
+      const list = this.chapterList();
+      const curIdx = list.findIndex((c) => c.permalink === this.permalink);
+      const nextCh = curIdx >= 0 && curIdx < list.length - 1 ? list[curIdx + 1] : null;
+      if (nextCh) {
+        showBanner(t("reader.session.endOfChapterNext", { title: nextCh.title }));
+      } else {
+        showBanner(t("reader.session.endOfChapter"));
       }
-    });
+    }
+    return isNowAtEnd;
   }
 
   /** Commits a new current page and persists progress (immediately at chapter end). */
   private commitIndex(index: number): void {
-    this.updateIndexAndNotifyEnd(index);
+    const atEnd = this.updateIndexAndNotifyEnd(index);
     this.schedulePersist();
-    if (this.atEnd()) void this.persistNow();
+    if (atEnd) void this.persistNow();
   }
 
   setPage(index: number, instant = false, scrollToBottom = false): void {
@@ -740,33 +734,17 @@ export class ReaderSession implements ReaderQueueHost, ReaderActionsController {
     }
   }
 
-  // Publish topbar actions — must run inside a Solid root so
-  // createSignal / onCleanup inside ReaderActions are owned and disposable.
-  // init() is async so the call loses the component owner after await;
-  // we capture sessionOwner at construction and use createRoot/runWithOwner.
+  // Publish topbar actions. The Topbar calls the render function inside its own tree, so the
+  // signals and cleanups inside ReaderActions are owned there and disposed when it re-renders.
   publishActions(): void {
-    if (this.actionsDispose) {
-      this.actionsDispose();
-      this.actionsDispose = null;
-    }
-    const create = () =>
+    setActions(() =>
       createComponent(ReaderActions, {
         ctrl: this,
         bookmarked: () => this.bookmarked(),
-      });
-    const owner = this.sessionOwner;
-    const attach = () => {
-      this.actionsDispose = createRoot((dispose) => {
-        setActions(create());
-        return dispose;
-      });
-    };
-    if (owner) {
-      runWithOwner(owner, attach);
-    } else {
-      attach();
-    }
+      }),
+    );
   }
+
 
   // Bootstrap — delegates to reader-bootstrap.ts ----------------------------
   async init(): Promise<void> {

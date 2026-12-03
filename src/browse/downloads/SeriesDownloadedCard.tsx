@@ -71,7 +71,7 @@ export function DownloadedChapterRow(props: DownloadedChapterRowProps) {
     <div
       class={`ds-chapter-row${isRead() ? " ds-chapter-read" : ""}`}
       role="button"
-      tabIndex={0}
+      tabindex={0}
       onClick={handleClick}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {

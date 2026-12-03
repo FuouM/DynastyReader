@@ -5,7 +5,8 @@
  * writes back through session control methods.
  */
 
-import { createEffect, Show, on } from "solid-js";
+import { createEffect, Show } from "solid-js";
+
 import { makeEventListener } from "@solid-primitives/event-listener";
 import type { ReaderSession } from "./reader-session";
 import { useReader } from "./reader-context";
@@ -27,8 +28,7 @@ import {
 
 export function ReaderToolbar(props: { session?: ReaderSession }) {
   const s = useReader(props.session);
-  createEffect(() => {
-    const f = getReaderFilterCss();
+  createEffect(getReaderFilterCss, (f) => {
     if (s.containerEl) {
       s.containerEl.style.setProperty("--ds-reader-filter", f === "" ? "none" : f);
     }
@@ -47,13 +47,11 @@ export function ReaderToolbar(props: { session?: ReaderSession }) {
 
   // When resizing across mobile/desktop boundary, close controls so desktop row doesn't open mobile sheet
   createEffect(
-    on(
-      isMobile,
-      () => {
-        s.setControlsOpen(false);
-      },
-      { defer: true }
-    )
+    isMobile,
+    () => {
+      s.setControlsOpen(false);
+    },
+    { defer: true },
   );
   const handleOpenSeries = () => {
     if (s.seriesPermalink()) {
@@ -64,8 +62,7 @@ export function ReaderToolbar(props: { session?: ReaderSession }) {
   return (
     <>
       <nav
-        class="ds-reader-nav ds-reader-nav-top"
-        classList={{ "ds-toolbar-hidden": !s.toolbarVisible() }}
+        class={["ds-reader-nav ds-reader-nav-top", { "ds-toolbar-hidden": !s.toolbarVisible() }]}
       >
         <Show when={isMobile()}>
           <div class="ds-reader-nav-row nav-main ds-reader-mobile-row--full">
@@ -121,8 +118,7 @@ export function ReaderBottomNav(props: { session?: ReaderSession }) {
   return (
     <Show when={isMobile() || getReaderNavPosition() === "bottom"}>
       <nav
-        class="ds-reader-nav ds-reader-nav-bottom"
-        classList={{ "ds-toolbar-hidden": !s.toolbarVisible() }}
+        class={["ds-reader-nav ds-reader-nav-bottom", { "ds-toolbar-hidden": !s.toolbarVisible() }]}
       >
         <Show when={isMobile()}>
           <ReaderMobileBottomBar session={s} />

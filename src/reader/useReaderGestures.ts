@@ -3,7 +3,7 @@
  * Extracted from `ReaderViewport.tsx` for modularity and isolation.
  */
 
-import { createSignal, onMount } from "solid-js";
+import { createSignal, onSettled } from "solid-js";
 import type { ReaderSession } from "./reader-session";
 import { isMobileGesturesOnDesktopEnabled } from "./settings";
 import { setupScrollTracker } from "./scroll-tracker";
@@ -65,7 +65,7 @@ export function useReaderGestures(s: ReaderSession) {
     return "center";
   };
 
-  onMount(() => {
+  onSettled(() => {
     const vpEl = s.viewportEl;
     if (!vpEl) return;
 

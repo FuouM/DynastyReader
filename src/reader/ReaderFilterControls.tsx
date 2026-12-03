@@ -18,8 +18,8 @@ import {
   resetReaderFilters,
 } from "./settings";
 import { createEffect, createSignal, Show } from "solid-js";
-import { Portal } from "solid-js/web";
-import { makeEventListener } from "@solid-primitives/event-listener";
+import { Portal } from "@solidjs/web";
+import { addListener } from "../lib/dom-listen";
 import { uiScale } from "../stores/ui-scale";
 import { Button } from "soulwindow/solid";
 import { RefreshIcon, SlidersIcon, CloseIcon } from "../components/icons";
@@ -124,21 +124,21 @@ export function ReaderFilterPopover(props: ReaderFilterPopoverProps) {
   const [positionStyle, setPositionStyle] = createSignal("");
   let openTime = 0;
 
-  createEffect(() => {
-    if (props.open) {
-      openTime = Date.now();
-    }
-  });
-  createEffect(() => {
-    if (!props.open) return;
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (open) openTime = Date.now();
+    },
+  );
+  const computePosition = (): string | null => {
+    if (!props.open) return null;
     const scale = uiScale() || 1;
     const anchor = props.anchorEl;
     const width = 250;
     const baseStyle = `width:${width}px;`;
 
     if (!anchor) {
-      setPositionStyle(`${baseStyle}top:40px;right:8px;`);
-      return;
+      return `${baseStyle}top:40px;right:8px;`;
     }
 
     const rect = anchor.getBoundingClientRect();
@@ -159,19 +159,26 @@ export function ReaderFilterPopover(props: ReaderFilterPopoverProps) {
       y = screenTop - 190 - 4;
     }
 
-    setPositionStyle(`${baseStyle}top:${Math.round(y)}px;left:${Math.round(x)}px;`);
+    return `${baseStyle}top:${Math.round(y)}px;left:${Math.round(x)}px;`;
+  };
+  createEffect(computePosition, (style) => {
+    if (style !== null) setPositionStyle(style);
   });
 
-  createEffect(() => {
-    if (!props.open) return;
-    const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        ev.stopPropagation();
-        props.onClose();
-      }
-    };
-    makeEventListener(window, "keydown", handleKeyDown);
-  });
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      const handleKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          props.onClose();
+        }
+      };
+      return addListener(window, "keydown", handleKeyDown);
+    },
+  );
+
 
   return (
     <Show when={props.open}>

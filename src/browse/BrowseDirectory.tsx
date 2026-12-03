@@ -4,7 +4,8 @@
  * series, and a bottom pager with the shared top-pager config.
  */
 
-import { createEffect, createMemo, createResource, createSignal, For, Show, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
 import { navigate } from "../stores/router";
 import { SITE_ROOT } from "../constants";
 import { decodeEntities, dynastyUrl, errorMessage } from "../utils/formatting";
@@ -167,33 +168,39 @@ export function BrowseDirectory(props: BrowseDirectoryProps) {
 
   const model = (): DirectoryModel | undefined => pane.data();
 
-  createEffect(() => {
-    const m = model();
-    if (!m) return;
-    const isSearching = query().trim().length > 0;
-    if (isSearching) {
-      setTopPagerFor(props.tabId, {
-        totalPages: 1,
-        currentPage: 1,
-        onPage: () => {},
-      });
-    } else {
-      setTopPagerFor(props.tabId, {
-        totalPages: m.dir.total_pages,
-        currentPage: m.dir.current_page,
-        onPage: (p) => {
-          pane.goToPage(p);
-        },
-      });
+  createEffect(
+    () => {
+      const m = model();
+      return m ? { m, isSearching: query().trim().length > 0, mangadex: activeProvider() === "mangadex" } : null;
+    },
+    (v) => {
+      if (!v) return;
+      const { m, isSearching } = v;
+      if (isSearching) {
+        setTopPagerFor(props.tabId, {
+          totalPages: 1,
+          currentPage: 1,
+          onPage: () => {},
+        });
+      } else {
+        setTopPagerFor(props.tabId, {
+          totalPages: m.dir.total_pages,
+          currentPage: m.dir.current_page,
+          onPage: (p) => {
+            pane.goToPage(p);
+          },
+        });
     }
 
     // Eagerly background-sync all directory pages into SQLite so search covers all 17+ pages (Dynasty only)
-    if (activeProvider() !== "mangadex" && m.dir.total_pages > 1) {
+    if (!v.mangadex && m.dir.total_pages > 1) {
       void syncAllDirectoryPages(props.kind, m.dir.total_pages);
     }
-  });
+    },
+  );
 
-  const [sqlSearchResults] = createResource(
+
+  const [sqlSearchResults] = createAsyncResource(
     () => ({ q: query().trim(), kind: props.kind, active: props.active(), rev: props.revision() }),
     async ({ q, kind, active }) => {
       if (!active || !q) return null;

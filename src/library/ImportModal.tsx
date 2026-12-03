@@ -1,10 +1,4 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { t } from "../i18n";
 import { showBanner } from "../stores/topbar";
 import { errorMessage } from "../utils/formatting";
@@ -51,25 +45,29 @@ export function ImportModal(props: ImportModalProps) {
 
 
   // Reset state when opening
-  createEffect(() => {
-    if (props.open) {
-      setImporting(false);
-      setIsCreatingNewCol(false);
-      setNewCollectionName("");
-      void loadCollections();
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (open) {
+        setImporting(false);
+        setIsCreatingNewCol(false);
+        setNewCollectionName("");
+        void loadCollections();
 
-      if (props.initialTarget === "collection") {
-        setTargetMode("collection");
-        if (props.initialCollectionId !== undefined) {
-          setSelectedCollectionId(props.initialCollectionId);
+        if (props.initialTarget === "collection") {
+          setTargetMode("collection");
+          if (props.initialCollectionId !== undefined) {
+            setSelectedCollectionId(props.initialCollectionId);
+          }
+        } else if (props.initialTarget === "followed") {
+          setTargetMode("followed");
+        } else {
+          setTargetMode("auto");
         }
-      } else if (props.initialTarget === "followed") {
-        setTargetMode("followed");
-      } else {
-        setTargetMode("auto");
-      }
     }
-  });
+    },
+  );
+
 
   const currentCollectionName = (): string => {
     if (isCreatingNewCol()) {

@@ -10,15 +10,8 @@
 const SEARCH_TYPEAHEAD_DEBOUNCE_MS = 250;
 const TAG_TYPEAHEAD_DEBOUNCE_MS = 200;
 
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  Show,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { showBanner } from "../stores/topbar";
 import { showChapterTags, toggleChapterTags } from "../stores/chapter-tags";
 import { decodeEntities, errorMessage } from "../utils/formatting";
@@ -278,14 +271,16 @@ export function BrowseSearch(props: BrowseSearchProps) {
   const showSpinner = useDelayedSpinner(pane.loading);
 
 
-  createEffect(() => {
-    const t = props.transient;
-    if (!t) return;
-    filters.applyTransient(t);
-    setShowHidden(false);
-    pane.goToPage(1);
-    props.onTransientConsumed();
-  });
+  createEffect(
+    () => props.transient,
+    (t) => {
+      if (!t) return;
+      filters.applyTransient(t);
+      setShowHidden(false);
+      pane.goToPage(1);
+      props.onTransientConsumed();
+    },
+  );
 
   /** Wraps a filter mutation so it also jumps back to page 1. */
   const thenFirstPage =
@@ -341,15 +336,18 @@ export function BrowseSearch(props: BrowseSearchProps) {
 
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
 
-  createEffect(() => {
-    const model = pane.data();
-    if (!model) return;
-    setTopPagerFor("search", {
-      totalPages: model.pageData.totalPages,
-      currentPage: model.pageData.currentPage,
-      onPage: (p) => pane.goToPage(p),
-    });
-  });
+  createEffect(
+    () => pane.data(),
+    (model) => {
+      if (!model) return;
+      setTopPagerFor("search", {
+        totalPages: model.pageData.totalPages,
+        currentPage: model.pageData.currentPage,
+        onPage: (p) => pane.goToPage(p),
+      });
+    },
+  );
+
 
   useCoverHydration(hostEl, props.active, pane.data);
 

@@ -3,7 +3,8 @@
  * the load/error gate, the bulk-selection action bar, and long-press selection.
  */
 
-import { Show, type Accessor, type JSX } from "solid-js";
+import { Show, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Loading, ErrorRetryRow, Button, ConfirmDeleteButton } from "soulwindow/solid";
 import { t, getRandomLoadingMessage } from "../i18n";
 import { errorMessage } from "../utils/formatting";
