@@ -3,14 +3,8 @@
  * lazy cover hydration, external site links, and deletion.
  */
 
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
 import { navigate } from "../stores/router";
 import { setActions, setTitle, showBanner } from "../stores/topbar";
 import { decodeEntities, formatDate, canonicalUrl, errorMessage } from "../utils/formatting";
@@ -87,7 +81,7 @@ export function CollectionDetailView(props: CollectionDetailViewProps) {
       setRenaming(false);
     }
   };
-  const [data, { refetch }] = createResource(
+  const [data, { refetch }] = createAsyncResource(
     () => ({ id: props.collectionId, tick: tick(), rev: getCollectionsRevision() }),
     async ({ id }) => {
       const [collection, items] = await Promise.all([
@@ -98,8 +92,8 @@ export function CollectionDetailView(props: CollectionDetailViewProps) {
     },
   );
   const showSpinner = useDelayedSpinner(() => data.loading);
-  createEffect(() => {
-    setActions(
+  onSettled(() => {
+    setActions(() => (
       <>
         <Button
           icon={<ArrowLeftIcon />}
@@ -133,23 +127,27 @@ export function CollectionDetailView(props: CollectionDetailViewProps) {
           title={t("common.refresh")}
           onClick={reload}
         />
-      </>,
-    );
+      </>
+    ));
   });
 
   // Title follows the collection name once loaded.
-  createEffect(() => {
-    const c = data()?.collection;
-    if (c) setTitle(c.name);
-  });
+  createEffect(
+    () => data()?.collection?.name,
+    (name) => {
+      if (name) setTitle(name);
+    },
+  );
 
   // Collection missing -> back to the main library grid.
-  createEffect(() => {
-    if (data() && data()!.collection === null) {
+  createEffect(
+    () => data() !== undefined && data()!.collection === null,
+    (missing) => {
+      if (!missing) return;
       showBanner(t("library.collectionNotFoundBanner"));
       navigate({ view: "library" });
-    }
-  });
+    },
+  );
 
   const collection = (): CollectionRow | null => data()?.collection ?? null;
   const totalItems = (): number => data()?.items.length ?? 0;
@@ -313,11 +311,8 @@ function CollectionItemCard(props: {
     props.it.item_kind === "doujin" ||
     props.it.item_kind === "anthology";
 
-  const [cover, setCover] = createSignal(props.it.cover);
-
-  createEffect(() => {
-    setCover(props.it.cover);
-  });
+  // Follows the row's stored cover; hydration below overrides it locally.
+  const [cover, setCover] = createSignal(() => props.it.cover);
 
   const hydrate = async () => {
     try {
@@ -340,15 +335,17 @@ function CollectionItemCard(props: {
     }
   };
 
-  createEffect(() => {
-    const c = cover();
-    // Only hydrate when cover is a bare non-path key (not already a resolved
-    // file path). Guard against re-entrancy: if cover is null/empty after a
-    // failed hydration, stop — don't loop.
-    if (!c) return;
-    if (c.includes("/") || c.includes("\\")) return;
-    void hydrate();
-  });
+  createEffect(
+    () => cover(),
+    (c) => {
+      // Only hydrate when cover is a bare non-path key (not already a resolved
+      // file path). Guard against re-entrancy: if cover is null/empty after a
+      // failed hydration, stop — don't loop.
+      if (!c) return;
+      if (c.includes("/") || c.includes("\\")) return;
+      void hydrate();
+    },
+  );
 
   const handleCoverError = async () => {
     await updateCollectionItemCover(props.it.id, "");

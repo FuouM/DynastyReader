@@ -1,4 +1,5 @@
-import { createResource, type Accessor } from "solid-js";
+import { type Accessor } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
 import { query as dynastyQuery } from "../db/client";
 import { query as mangadexQuery } from "../providers/mangadex/db/client";
 import { initMangaDexDb } from "../providers/mangadex/db/schema";
@@ -57,7 +58,7 @@ export function useLibraryCounts(): {
   counts: Accessor<LibraryCounts>;
   refetchCounts: () => Promise<void>;
 } {
-  const [countsResource, { refetch }] = createResource(
+  const [countsResource, { refetch }] = createAsyncResource(
     () =>
       dbReady()
         ? {

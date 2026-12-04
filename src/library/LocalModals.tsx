@@ -2,7 +2,8 @@
  * Consolidated local series modals: Archive Import, Folder Import, and Series Metadata Edit.
  */
 
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button, InputField, Modal } from "soulwindow/solid";
 import { AddIcon } from "../components/icons";
 import type { ArchiveScanResult, FolderScanResult } from "../ipc";

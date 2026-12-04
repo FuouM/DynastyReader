@@ -72,9 +72,12 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
     setCurrentPage(1);
   };
 
-  createEffect(() => {
-    if (route().view !== "browse") resetFilter();
-  });
+  createEffect(
+    () => route().view !== "browse",
+    (away) => {
+      if (away) resetFilter();
+    },
+  );
 
   const pane = useTabPane<DownloadedModel>({
     active: props.active,
@@ -147,10 +150,12 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
 
   // Clamp the current page when deletions/reloads shrink the page count,
   // otherwise the user is stranded on an empty page with the pager hidden.
-  createEffect(() => {
-    const pages = totalPages();
-    if (currentPage() > pages) setCurrentPage(pages);
-  });
+  createEffect(
+    () => ({ pages: totalPages(), cur: currentPage() }),
+    ({ pages, cur }) => {
+      if (cur > pages) setCurrentPage(pages);
+    },
+  );
 
   const totalBytes = createMemo(() =>
     filteredRows().reduce((acc: number, r: FullyCachedChapterRow) => acc + r.totalSizeBytes, 0),
@@ -163,16 +168,18 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
     scrollBrowseToTop();
   };
 
-  createEffect(() => {
-    if (!props.active()) return;
-    const pages = totalPages();
-    const cur = currentPage();
-    setTopPagerFor(props.tabId, {
-      totalPages: pages,
-      currentPage: cur,
-      onPage: (p) => goToPage(p),
-    });
-  });
+  createEffect(
+    () => (props.active() ? { pages: totalPages(), cur: currentPage() } : null),
+    (v) => {
+      if (!v) return;
+      setTopPagerFor(props.tabId, {
+        totalPages: v.pages,
+        currentPage: v.cur,
+        onPage: (p) => goToPage(p),
+      });
+    },
+  );
+
 
   return (
     <div class="ds-tab-pane active" id="ds-tab-downloaded">

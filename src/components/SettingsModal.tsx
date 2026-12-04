@@ -36,14 +36,18 @@ export function SettingsModal(props: SettingsModalProps) {
   let isProgrammaticScroll = false;
   let scrollTimer: number | null = null;
 
-  createEffect(() => {
-    if (!props.open) {
-      setCurrentPage("main");
-      return;
-    }
-    setActiveSection(props.initialSection ?? "display");
-    setCurrentPage(props.initialPage ?? "main");
-  });
+  createEffect(
+    () => (props.open ? { section: props.initialSection ?? "display", page: props.initialPage ?? "main" } : null),
+    (open) => {
+      if (!open) {
+        setCurrentPage("main");
+        return;
+      }
+      setActiveSection(open.section);
+      setCurrentPage(open.page);
+    },
+  );
+
 
   const scrollToSection = (id: SettingsSectionId): void => {
     if (currentPage() !== "main") {

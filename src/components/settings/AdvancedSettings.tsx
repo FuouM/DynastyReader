@@ -187,8 +187,7 @@ export function AdvancedSettings() {
                 {(preset) => (
                   <button
                     type="button"
-                    class="win-button ds-haptic-preset-btn"
-                    classList={{ active: hapticStrength() === preset.pct }}
+                    class={["win-button ds-haptic-preset-btn", { active: hapticStrength() === preset.pct }]}
                     disabled={!isHapticsEnabled()}
                     onClick={() => setHapticStrength(preset.pct)}
                   >
@@ -230,8 +229,7 @@ export function AdvancedSettings() {
 
                 return (
                   <div
-                    class="ds-haptic-card"
-                    classList={{ "ds-haptic-card--active": isTesting() }}
+                    class={["ds-haptic-card", { "ds-haptic-card--active": isTesting() }]}
                   >
                     <div class="ds-haptic-card-header">
                       <span class="ds-haptic-card-title">
@@ -322,11 +320,10 @@ export function AdvancedSettings() {
           desc={t("settings.advanced.engineStatusDesc")}
         >
           <div
-            class="ds-haptic-engine-badge"
-            classList={{
+            class={["ds-haptic-engine-badge", {
               active: engineStatus !== "unsupported",
               unsupported: engineStatus === "unsupported",
-            }}
+            }]}
           >
             <Icon
               name={

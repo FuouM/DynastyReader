@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
 import type { Plugin as PostCssPlugin } from "postcss";
 import { soulwindow } from "soulwindow/vite";
 import { SOULWINDOW_OPTIONS } from "./src/soulwindow-options";
@@ -104,10 +104,13 @@ export default defineConfig({
     assetsInlineLimit: 4096,
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: ["solid-js", "solid-js/web"],
-          tauri: ["@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-log", "@tauri-apps/plugin-window-state"],
+        // Vite 8 (Rolldown) takes manualChunks as a function only.
+        manualChunks(id: string) {
+          if (/[\\/]node_modules[\\/](solid-js|@solidjs[\\/](web|signals))[\\/]/.test(id)) return "vendor";
+          if (/[\\/]node_modules[\\/]@tauri-apps[\\/](api|plugin-dialog|plugin-log|plugin-window-state)[\\/]/.test(id)) return "tauri";
+          return undefined;
         },
+
       },
     },
   },

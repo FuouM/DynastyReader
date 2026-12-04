@@ -1,6 +1,7 @@
 import { showBanner } from "../stores/topbar";
 import { errorMessage } from "../utils/formatting";
-import { createSignal, createEffect, on } from "solid-js";
+import { createSignal, createEffect } from "solid-js";
+
 import { activeProvider } from "../stores/provider";
 
 /**
@@ -15,14 +16,12 @@ export function useBulkSelection<T>(
   const [selected, setSelected] = createSignal<Set<T>>(new Set());
   // Reset selection when switching content providers to prevent deleting mismatched IDs
   createEffect(
-    on(
-      activeProvider,
-      () => {
-        setSelectMode(false);
-        setSelected(new Set<T>());
-      },
-      { defer: true },
-    ),
+    activeProvider,
+    () => {
+      setSelectMode(false);
+      setSelected(new Set<T>());
+    },
+    { defer: true },
   );
 
   const toggleSelectMode = (): void => {

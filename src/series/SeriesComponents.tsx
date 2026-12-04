@@ -6,7 +6,7 @@
  * - SeriesTaggables: Related anthologies and series grid
  */
 
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { decodeEntities } from "../utils/formatting";
 import { t } from "../i18n";
 import { openExternal } from "../api/navigation";
@@ -120,8 +120,8 @@ export interface SeriesHeaderProps {
 }
 
 export function SeriesHeader(props: SeriesHeaderProps) {
-  const [cover, setCover] = createSignal(props.coverPath);
-  createEffect(() => setCover(props.coverPath));
+  const [cover, setCover] = createSignal(() => props.coverPath);
+
 
   const handleCoverRecover = async () => {
     if (!props.series.cover) return;

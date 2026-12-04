@@ -4,8 +4,8 @@
  */
 
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
-import { Portal } from "solid-js/web";
-import { makeEventListener } from "@solid-primitives/event-listener";
+import { Portal } from "@solidjs/web";
+import { addListener } from "../lib/dom-listen";
 import type { ReaderSession } from "./reader-session";
 import { theme, setTheme } from "../stores/theme";
 import { isMobile } from "../stores/platform";
@@ -60,24 +60,26 @@ export function ReaderMobileControlsSheet(props: { session: ReaderSession }) {
     namespace: "mobile-controls",
   });
   let closeTimer: number | null = null;
-  createEffect(() => {
-    const open = s.controlsOpen() && isMobile();
-    if (open) {
-      if (closeTimer !== null) {
-        clearTimeout(closeTimer);
-        closeTimer = null;
-      }
-      setMounted(true);
-      setClosing(false);
-    } else if (mounted() && !closing()) {
-      setClosing(true);
-      closeTimer = window.setTimeout(() => {
-        setMounted(false);
+  createEffect(
+    () => s.controlsOpen() && isMobile(),
+    (open) => {
+      if (open) {
+        if (closeTimer !== null) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+        setMounted(true);
         setClosing(false);
-        closeTimer = null;
-      }, 180);
+      } else if (mounted() && !closing()) {
+        setClosing(true);
+        closeTimer = window.setTimeout(() => {
+          setMounted(false);
+          setClosing(false);
+          closeTimer = null;
+        }, 180);
     }
-  });
+    },
+  );
 
   onCleanup(() => {
     if (closeTimer !== null) clearTimeout(closeTimer);
@@ -215,28 +217,36 @@ export function ReaderMobileControlsSheet(props: { session: ReaderSession }) {
     handleDragEnd();
   };
 
-  createEffect(() => {
-    if (!mounted() || !windowEl) return;
-    const onTouchStart = (ev: TouchEvent) => {
-      const t = ev.touches[0];
-      if (t) handleDragStart(t.clientY, ev.target);
+  // Runs after the sheet renders, so windowEl is set by then.
+  createEffect(
+    () => mounted(),
+    (isMounted) => {
+      const el = windowEl;
+      if (!isMounted || !el) return;
+      const onTouchStart = (ev: TouchEvent) => {
+        const t = ev.touches[0];
+        if (t) handleDragStart(t.clientY, ev.target);
     };
     const onTouchMove = (ev: TouchEvent) => {
       const t = ev.touches[0];
       if (t) handleDragMove(t.clientY, ev);
     };
-    makeEventListener(windowEl, "touchstart", onTouchStart, { passive: true });
-    makeEventListener(windowEl, "touchmove", onTouchMove, { passive: false });
-    makeEventListener(windowEl, "touchend", handleDragEnd, { passive: true });
-    makeEventListener(windowEl, "touchcancel", handleDragEnd, { passive: true });
-  });
+    const offs = [
+      addListener(el, "touchstart", onTouchStart, { passive: true }),
+      addListener(el, "touchmove", onTouchMove, { passive: false }),
+      addListener(el, "touchend", handleDragEnd, { passive: true }),
+      addListener(el, "touchcancel", handleDragEnd, { passive: true }),
+    ];
+    return () => offs.forEach((off) => off());
+    },
+  );
+
   return (
     <Show when={mounted()}>
       <Portal mount={document.body}>
         <div
           ref={backdropEl}
-          class="ds-reader-sheet-backdrop"
-          classList={{ "ds-sheet-closing": closing() }}
+          class={["ds-reader-sheet-backdrop", { "ds-sheet-closing": closing() }]}
           onPointerDown={(ev) => {
             if (ev.target === ev.currentTarget) requestClose();
           }}
@@ -246,8 +256,7 @@ export function ReaderMobileControlsSheet(props: { session: ReaderSession }) {
         >
           <div
             ref={windowEl}
-            class="ds-reader-sheet-window"
-            classList={{ "ds-sheet-closing": closing() }}
+            class={["ds-reader-sheet-window", { "ds-sheet-closing": closing() }]}
             onPointerDown={(ev) => ev.stopPropagation()}
             onClick={(ev) => ev.stopPropagation()}
             onAnimationEnd={(ev) => {
@@ -259,7 +268,7 @@ export function ReaderMobileControlsSheet(props: { session: ReaderSession }) {
             role="dialog"
             aria-modal="true"
             aria-label={t("reader.toolbar.controlsSheetTitle")}
-            tabIndex={-1}
+            tabindex={-1}
             onKeyDown={(ev) => {
               if (ev.key === "Escape") {
                 ev.stopPropagation();

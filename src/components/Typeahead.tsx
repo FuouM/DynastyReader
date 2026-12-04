@@ -54,11 +54,14 @@ export function Typeahead(props: TypeaheadProps) {
     debouncedFetch.clear();
   });
   // Mirror externally-controlled value into the internal state.
-  createEffect(() => {
-    if (props.value !== undefined && props.value !== inputValue()) {
-      setInputValue(props.value);
-    }
-  });
+  createEffect(
+    () => ({ value: props.value, current: inputValue() }),
+    ({ value, current }) => {
+      if (value !== undefined && value !== current) {
+        setInputValue(value);
+      }
+    },
+  );
 
   let fetchSeq = 0;
   const debouncedFetch = debounce(async (val: string) => {
@@ -83,19 +86,21 @@ export function Typeahead(props: TypeaheadProps) {
     }
   }, debounceMs);
 
-  createEffect(() => {
-    const val = inputValue().trim();
-    if (!val) {
-      fetchSeq++;
-      debouncedFetch.clear();
-      setSuggestions([]);
-      setSelectedIndex(-1);
-      setOpen(false);
-      props.onEmpty?.();
-      return;
+  createEffect(
+    () => inputValue().trim(),
+    (val) => {
+      if (!val) {
+        fetchSeq++;
+        debouncedFetch.clear();
+        setSuggestions([]);
+        setSelectedIndex(-1);
+        setOpen(false);
+        props.onEmpty?.();
+        return;
     }
     debouncedFetch(val);
-  });
+    },
+  );
 
   const handleKeyDown = (ev: KeyboardEvent): void => {
     const items = suggestions();
@@ -146,11 +151,11 @@ export function Typeahead(props: TypeaheadProps) {
         <For each={suggestions()}>
           {(item, idx) => (
             <div
-              class="ds-typeahead-item"
-              classList={{ selected: selectedIndex() === idx() }}
+              class={["ds-typeahead-item", { selected: selectedIndex() === idx() }]}
               role="option"
               id={optionId(idx())}
-              aria-selected={selectedIndex() === idx()}
+              aria-selected={selectedIndex() === idx() ? "true" : "false"}
+
               onMouseDown={() => {
                 props.onSelect(item);
                 setOpen(false);

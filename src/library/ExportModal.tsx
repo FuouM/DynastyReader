@@ -1,13 +1,8 @@
-import {
-  createEffect,
-  createSignal,
-  For,
-  onCleanup,
-  Show,
-} from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { t } from "../i18n";
 import { showBanner } from "../stores/topbar";
 import { errorMessage, formatBytes } from "../utils/formatting";
+import { writeClipboardText } from "../lib/clipboard";
 import { Modal, Button, Select, Icon, type SelectOption } from "soulwindow/solid";
 import { CheckIcon, ClipboardIcon } from "../components/icons";
 import { fetchAndFormatExport, type ExportScope, type ExportFormat, type ExportCounts } from "../db/export.repo";
@@ -57,8 +52,10 @@ export function ExportModal(props: ExportModalProps) {
 
 
   // Reset scope and selections when opening
-  createEffect(() => {
-    if (props.open) {
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
       setCopied(false);
       void loadCollections().then((cols) => {
         if (props.initialCollectionId !== undefined) {
@@ -69,21 +66,20 @@ export function ExportModal(props: ExportModalProps) {
           setScope(props.initialScope ?? "followed");
         }
       });
-    }
-  });
+    },
+  );
 
   // Re-fetch and re-format export text whenever open, scope, format, or selected collections change
-  createEffect(() => {
-    if (!props.open) return;
+  createEffect(
+    () => (props.open ? { currentScope: scope(), currentFormat: format(), currentSelectedIds: selectedColIds() } : null),
+    (v) => {
+      if (!v) return;
+      const { currentScope, currentFormat, currentSelectedIds } = v;
+      const token = ++fetchToken;
 
-    const currentScope = scope();
-    const currentFormat = format();
-    const currentSelectedIds = selectedColIds();
-    const token = ++fetchToken;
-
-    let targetIds: number[] | undefined;
-    if (currentScope === "selected_collections" || currentScope === "collection") {
-      targetIds = Array.from(currentSelectedIds);
+      let targetIds: number[] | undefined;
+      if (currentScope === "selected_collections" || currentScope === "collection") {
+        targetIds = Array.from(currentSelectedIds);
     }
 
     setLoading(true);
@@ -107,7 +103,8 @@ export function ExportModal(props: ExportModalProps) {
           setLoading(false);
         }
       });
-  });
+    },
+  );
 
   const totalItemCount = (): number => {
     const c = counts();
@@ -130,11 +127,12 @@ export function ExportModal(props: ExportModalProps) {
     if (!text) return;
 
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else if (textareaRef) {
+      try {
+        await writeClipboardText(text);
+      } catch (err) {
+        if (!textareaRef) throw err;
         textareaRef.select();
-        document.execCommand("copy");
+        if (!document.execCommand("copy")) throw err;
       }
       flashCopied();
 
@@ -343,7 +341,8 @@ export function ExportModal(props: ExportModalProps) {
             <textarea
               ref={textareaRef}
               class="input-field ds-export-textarea"
-              readOnly={true}
+              readonly
+
               rows={isSelectedCollectionsScope() ? 9 : 12}
               value={exportedText()}
               onClick={(ev) => ev.currentTarget.select()}

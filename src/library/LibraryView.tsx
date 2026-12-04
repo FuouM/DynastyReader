@@ -7,13 +7,7 @@
  *  - the create-collection modal and two-click confirm-deletes
  */
 
-import {
-  createEffect,
-  createSignal,
-  For,
-  Show,
-  type Accessor,
-} from "solid-js";
+import { createEffect, createSignal, For, Show, type Accessor } from "solid-js";
 import { navigate, route, setRoute } from "../stores/router";
 import { setActions, showBanner } from "../stores/topbar";
 import { isMobile } from "../stores/platform";
@@ -144,13 +138,14 @@ function LibraryGrid() {
     return allowed.some((t) => t.id === raw) ? raw : "followed";
   };
 
-  createEffect(() => {
-    const tabs = getLibraryTabs();
-    const current = route().libraryTab;
-    if (current && !tabs.some((t) => t.id === current)) {
-      setRoute((r) => ({ ...r, libraryTab: "followed" }));
-    }
-  });
+  createEffect(
+    () => ({ tabs: getLibraryTabs(), current: route().libraryTab }),
+    ({ tabs, current }) => {
+      if (current && !tabs.some((t) => t.id === current)) {
+        setRoute((r) => ({ ...r, libraryTab: "followed" }));
+      }
+    },
+  );
 
   const switchTab = (tabId: LibraryTabId): void => {
     setRoute((r) => ({ ...r, libraryTab: tabId }));
@@ -192,17 +187,22 @@ function LibraryGrid() {
   };
 
   // Publish the grid's top-bar actions whenever the Library grid is active.
-  createEffect(() => {
-    const r = route();
-    if (r.view !== "library" || r.collectionId !== undefined) return;
-    setActions(
-      <LibraryActions
-        refreshing={refreshing}
-        justUpdated={justUpdated}
-        onRefresh={() => void refreshAll()}
-      />,
-    );
-  });
+  createEffect(
+    () => {
+      const r = route();
+      return r.view === "library" && r.collectionId === undefined;
+    },
+    (onGrid) => {
+      if (!onGrid) return;
+      setActions(() => (
+        <LibraryActions
+          refreshing={refreshing}
+          justUpdated={justUpdated}
+          onRefresh={() => void refreshAll()}
+        />
+      ));
+    },
+  );
 
   const clearHistoryAll = async (): Promise<void> => {
     await clearHistory();
@@ -214,15 +214,13 @@ function LibraryGrid() {
     <>
       <div
         id="ds-library-tab-followed"
-        class="ds-library-tab-pane"
-        classList={{ "ds-hidden": activeTab() !== "followed" }}
+        class={["ds-library-tab-pane", { "ds-hidden": activeTab() !== "followed" }]}
       >
         <FollowedPane register={register("followed")} />
       </div>
       <div
         id="ds-library-tab-collections"
-        class="ds-library-tab-pane"
-        classList={{ "ds-hidden": activeTab() !== "collections" }}
+        class={["ds-library-tab-pane", { "ds-hidden": activeTab() !== "collections" }]}
       >
         <CollectionsPane
           register={register("collections")}
@@ -232,8 +230,7 @@ function LibraryGrid() {
       </div>
       <div
         id="ds-library-tab-bookmarks"
-        class="ds-library-tab-pane"
-        classList={{ "ds-hidden": activeTab() !== "bookmarks" }}
+        class={["ds-library-tab-pane", { "ds-hidden": activeTab() !== "bookmarks" }]}
       >
         <BookmarksPane
           register={register("bookmarks")}
@@ -242,8 +239,7 @@ function LibraryGrid() {
       </div>
       <div
         id="ds-library-tab-history"
-        class="ds-library-tab-pane"
-        classList={{ "ds-hidden": activeTab() !== "history" }}
+        class={["ds-library-tab-pane", { "ds-hidden": activeTab() !== "history" }]}
       >
         <HistoryPane
           register={register("history")}
@@ -252,8 +248,7 @@ function LibraryGrid() {
       </div>
       <div
         id="ds-library-tab-local"
-        class="ds-library-tab-pane"
-        classList={{ "ds-hidden": activeTab() !== "local" }}
+        class={["ds-library-tab-pane", { "ds-hidden": activeTab() !== "local" }]}
       >
         <LocalPane register={register("local")} />
       </div>
@@ -395,12 +390,15 @@ function CreateCollectionModal(props: {
 }) {
   const [name, setName] = createSignal("");
   const [creating, setCreating] = createSignal(false);
-  createEffect(() => {
-    if (!props.open()) {
-      setName("");
-      setCreating(false);
-    }
-  });
+  createEffect(
+    () => props.open(),
+    (open) => {
+      if (!open) {
+        setName("");
+        setCreating(false);
+      }
+    },
+  );
 
   const submit = async (): Promise<void> => {
     const n = name().trim();

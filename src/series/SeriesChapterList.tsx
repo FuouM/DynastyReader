@@ -84,7 +84,7 @@ function ChapterRow(props: {
     <div
       class={`ds-chapter-row${isRead() ? " ds-chapter-read" : ""}${hasTags() ? " ds-chapter-row--has-tags" : ""}`}
       role="button"
-      tabIndex={0}
+      tabindex={0}
       onClick={openChapter}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {

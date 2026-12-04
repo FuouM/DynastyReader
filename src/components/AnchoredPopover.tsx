@@ -4,9 +4,10 @@
  * and viewport boundary clamping, and handles click-outside, scroll, and Escape dismissal.
  */
 
-import { createEffect, createSignal, Show, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
-import { makeEventListener } from "@solid-primitives/event-listener";
+import { createEffect, createSignal, Show } from "solid-js";
+import { type JSX, Portal } from "@solidjs/web";
+import { addListener } from "../lib/dom-listen";
+
 import { uiScale } from "../stores/ui-scale";
 import { isMobile } from "../stores/platform";
 
@@ -29,15 +30,17 @@ export function AnchoredPopover(props: AnchoredPopoverProps) {
   let popoverRef: HTMLDivElement | undefined;
   let openedAt = 0;
 
-  createEffect(() => {
-    if (!props.open) return;
-    openedAt = Date.now();
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      openedAt = Date.now();
 
-    const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        props.onClose();
-      }
+      const onKeyDown = (ev: KeyboardEvent): void => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          props.onClose();
+        }
     };
 
     const onScroll = (ev: Event): void => {
@@ -52,25 +55,28 @@ export function AnchoredPopover(props: AnchoredPopoverProps) {
       props.onClose();
     };
 
-    makeEventListener(window, "keydown", onKeyDown);
-    makeEventListener(window, "scroll", onScroll, { capture: true, passive: true });
-  });
+    const offKey = addListener(window, "keydown", onKeyDown);
+    const offScroll = addListener(window, "scroll", onScroll, { capture: true, passive: true });
+    return () => {
+      offKey();
+      offScroll();
+    };
+    },
+  );
 
-  createEffect(() => {
-    if (!props.open) return;
+  const computePosition = (): string | null => {
+    if (!props.open) return null;
     const scale = uiScale() || 1;
     const width = props.width ?? 260;
     const baseStyle = `width:${width}px;${props.maxWidth ? `max-width:${props.maxWidth};` : "max-width:90vw;"}`;
 
     if (isMobile() && !props.anchorEl) {
-      setPositionStyle("top:20%;left:50%;transform:translateX(-50%);");
-      return;
+      return "top:20%;left:50%;transform:translateX(-50%);";
     }
 
     const anchor = props.anchorEl;
     if (!anchor) {
-      setPositionStyle(`${baseStyle}top:36px;left:80px;`);
-      return;
+      return `${baseStyle}top:36px;left:80px;`;
     }
 
     const rect = anchor.getBoundingClientRect();
@@ -101,7 +107,10 @@ export function AnchoredPopover(props: AnchoredPopoverProps) {
       vertical = `top:${Math.max(4, Math.round(screenBottom + 4))}px;`;
     }
 
-    setPositionStyle(`${baseStyle}${vertical}left:${Math.max(4, Math.round(left))}px;`);
+    return `${baseStyle}${vertical}left:${Math.max(4, Math.round(left))}px;`;
+  };
+  createEffect(computePosition, (style) => {
+    if (style !== null) setPositionStyle(style);
   });
 
   return (

@@ -9,14 +9,8 @@
  *    banner, manual Check Updates, and the scroll-to-top cover pause/resume
  */
 
-import {
-  createEffect,
-  createSignal,
-  For,
-  Show,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+import { createEffect, createSignal, For, Show, type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { t } from "../i18n";
 import { activeProvider } from "../stores/provider";
 import { fetchFeedWithRevalidation } from "../api/feed";
@@ -182,13 +176,14 @@ export function BrowseFeed(props: BrowseFeedProps) {
 
 
   // Model change: refresh top pager, footer state, banners
-  createEffect(() => {
-    const model = pane.data();
-    if (!model) return;
-    setTopPagerFor(props.tabId, {
-      totalPages: model.feed.total_pages,
-      currentPage: model.feed.current_page,
-      onPage: (p) => pane.goToPage(p),
+  createEffect(
+    () => pane.data(),
+    (model) => {
+      if (!model) return;
+      setTopPagerFor(props.tabId, {
+        totalPages: model.feed.total_pages,
+        currentPage: model.feed.current_page,
+        onPage: (p) => pane.goToPage(p),
     });
     setFooterState({
       cachedAt: model.feedResult.cachedAt,
@@ -204,53 +199,54 @@ export function BrowseFeed(props: BrowseFeedProps) {
     });
     setUpdateBanner(false);
     setShowHidden(false);
-  });
+    },
+  );
 
   useCoverHydration(hostEl, props.active, pane.data);
 
   // Background revalidation (stale-while-revalidate). Page 1's promise may
   // drive the "new chapters available" banner; deeper pages keep their own
   // footer fresh and re-check the head separately.
-  createEffect(() => {
-    const model = pane.data();
-    if (!model) return;
-    const revalidatePromise = model.feedResult.revalidatePromise;
-    if (!revalidatePromise) return;
-    const page = pane.page();
-    const currentTop = model.feed.chapters?.[0]?.permalink;
-    const currentTopTs = feedHeadTimestamp(model.feed.chapters);
-    const preserveEtag = (): string | undefined => footerState().etag;
-    const isCurrentHost = (): boolean =>
-      props.active() && hostEl() === browseCovers.currentHydrationHost;
+  createEffect(
+    () => ({ model: pane.data(), page: pane.page() }),
+    ({ model, page }) => {
+      if (!model) return;
+      const revalidatePromise = model.feedResult.revalidatePromise;
+      if (!revalidatePromise) return;
+      const currentTop = model.feed.chapters?.[0]?.permalink;
+      const currentTopTs = feedHeadTimestamp(model.feed.chapters);
+      const preserveEtag = (): string | undefined => footerState().etag;
+      const isCurrentHost = (): boolean =>
+        props.active() && hostEl() === browseCovers.currentHydrationHost;
 
-    void revalidatePromise.then((reval) => {
-      if (!isCurrentHost()) return;
-      if (reval) {
-        if (page === 1) {
-          const freshTopTs = feedHeadTimestamp(reval.data.chapters);
-          if (freshTopTs !== undefined && currentTopTs !== undefined) {
-            if (freshTopTs > currentTopTs) notifyNewChapters();
-          } else {
-            const freshTop = reval.data.chapters?.[0]?.permalink;
-            if (freshTop && freshTop !== currentTop) notifyNewChapters();
+      void revalidatePromise.then((reval) => {
+        if (!isCurrentHost()) return;
+        if (reval) {
+          if (page === 1) {
+            const freshTopTs = feedHeadTimestamp(reval.data.chapters);
+            if (freshTopTs !== undefined && currentTopTs !== undefined) {
+              if (freshTopTs > currentTopTs) notifyNewChapters();
+            } else {
+              const freshTop = reval.data.chapters?.[0]?.permalink;
+              if (freshTop && freshTop !== currentTop) notifyNewChapters();
+            }
           }
+          setFooterState({
+            cachedAt: Date.now(),
+            etag: reval.etag || preserveEtag(),
+            status: t("browse.feed.statusUpdated"),
+            etagStatus: t("browse.feed.statusUpdated"),
+            isStale: false,
+          });
+        } else {
+          setFooterState({
+            cachedAt: model.feedResult.cachedAt,
+            etag: preserveEtag(),
+            status: t("browse.feed.statusSynced"),
+            etagStatus: t("browse.feed.statusMatchesServer"),
+            isStale: false,
+          });
         }
-        setFooterState({
-          cachedAt: Date.now(),
-          etag: reval.etag || preserveEtag(),
-          status: t("browse.feed.statusUpdated"),
-          etagStatus: t("browse.feed.statusUpdated"),
-          isStale: false,
-        });
-      } else {
-        setFooterState({
-          cachedAt: model.feedResult.cachedAt,
-          etag: preserveEtag(),
-          status: t("browse.feed.statusSynced"),
-          etagStatus: t("browse.feed.statusMatchesServer"),
-          isStale: false,
-        });
-      }
     });
     if (page !== 1) {
       void revalidateFeedHead(props.tabId).then((head) => {
@@ -258,28 +254,32 @@ export function BrowseFeed(props: BrowseFeedProps) {
         if (head.hasNew) notifyNewChapters();
       });
     }
-  });
+    },
+  );
 
   // Stale (>90s) head revalidation when returning to an already-loaded tab.
   const [loadedAt, setLoadedAt] = createSignal(0);
-  createEffect(() => {
-    const m = pane.data();
-    if (m !== undefined && !pane.loading()) setLoadedAt(Date.now());
-  });
+  createEffect(
+    () => pane.data() !== undefined && !pane.loading(),
+    (loaded) => {
+      if (loaded) setLoadedAt(Date.now());
+    },
+  );
   let prevActive = false;
-  createEffect(() => {
-    const act = props.active();
-    if (act && !prevActive && pane.data() !== undefined) {
-      const last = loadedAt();
-      if (last > 0 && Date.now() - last > STALE_REVALIDATION_THRESHOLD_MS) {
-        setLoadedAt(Date.now());
-        void revalidateFeedHead(props.tabId).then((head) => {
-          if (props.active() && head.hasNew) notifyNewChapters();
-        });
-      }
+  createEffect(
+    () => ({ act: props.active(), hasData: pane.data() !== undefined, last: loadedAt() }),
+    ({ act, hasData, last }) => {
+      if (act && !prevActive && hasData) {
+        if (last > 0 && Date.now() - last > STALE_REVALIDATION_THRESHOLD_MS) {
+          setLoadedAt(Date.now());
+          void revalidateFeedHead(props.tabId).then((head) => {
+            if (props.active() && head.hasNew) notifyNewChapters();
+          });
+        }
     }
     prevActive = act;
-  });
+    },
+  );
 
   const handleFooterCheck = async (): Promise<string> => {
     try {

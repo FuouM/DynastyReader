@@ -1,4 +1,5 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import { createAsyncResource } from "../../lib/async-resource";
 import { addBlacklistedTag, getBlacklistedTags, removeBlacklistedTag, getBlacklistMode, setBlacklistMode } from "../../db/blacklist.repo";
 import type { BlacklistedTag } from "../../types/blacklist";
 import { suggest } from "../../api/directory";
@@ -11,7 +12,7 @@ import { navigate } from "../../stores/router";
 export function BlacklistSettings(props: { onClose?: () => void }) {
   const [blMode, setBlMode] = createSignal(getBlacklistMode());
   const [blInput, setBlInput] = createSignal("");
-  const [blacklist, { refetch }] = createResource(() => getBlacklistedTags());
+  const [blacklist, { refetch }] = createAsyncResource(() => getBlacklistedTags());
 
   const setMode = (mode: "hide" | "warn" | "ghost"): void => {
     setBlMode(mode);

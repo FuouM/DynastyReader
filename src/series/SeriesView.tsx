@@ -7,16 +7,9 @@
  * - standalone chapter/oneshot permalink fallback -> reader
  */
 
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  onCleanup,
-  Show,
-  type Accessor,
-  type JSX,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
+import type { JSX } from "@solidjs/web";
 import { extractVolumeHeader, decodeEntities, canonicalUrl, errorMessage } from "../utils/formatting";
 import { isMobile } from "../stores/platform";
 import { navigate, route, setSessionTab } from "../stores/router";
@@ -102,14 +95,9 @@ function collectChapters(series: Series): ChapterMeta[] {
 }
 
 export function SeriesView() {
-  const [currentPage, setCurrentPage] = createSignal(1);
-
-  createEffect(() => {
-    const p = route().seriesPermalink;
-    if (p !== undefined) {
-      setCurrentPage(1);
-    }
-  });
+  // Back to page 1 whenever another series opens.
+  const seriesPermalink = createMemo(() => route().seriesPermalink);
+  const [currentPage, setCurrentPage] = createSignal(() => (seriesPermalink(), 1));
 
   const [forceTick, setForceTick] = createSignal(0);
   const [busyFollow, setBusyFollow] = createSignal(false);
@@ -135,7 +123,7 @@ export function SeriesView() {
     queueTotals: new Map(),
   });
 
-  const [data, { refetch }] = createResource(
+  const [data, { refetch }] = createAsyncResource(
     () => ({
       permalink: route().seriesPermalink,
       type: route().seriesType,
@@ -191,66 +179,75 @@ export function SeriesView() {
   );
 
   // Synchronize local chapter read/cached/progress state reactively without refetching metadata
-  createEffect(() => {
-    const d = data();
-    if (!d) return;
-    const permalink = d.series.permalink;
-    const chapterPermalinks = d.chapters.map((c) => c.permalink);
+  createEffect(
+    () => {
+      const d = data();
+      if (!d) return undefined;
+      // Track SQLite revisions reactively
+      getCacheRevision();
+      getProgressRevision();
+      getHistoryRevision();
+      getBookmarksRevision();
+      return d;
+    },
+    (d) => {
+      if (!d) return;
+      const permalink = d.series.permalink;
+      const chapterPermalinks = d.chapters.map((c) => c.permalink);
 
-    // Track SQLite revisions reactively
-    getCacheRevision();
-    getProgressRevision();
-    getHistoryRevision();
-    getBookmarksRevision();
-
-    void (async () => {
-      try {
-        const [p, c, h, qt] = await Promise.all([
-          getProgressForSeries(permalink),
-          getCachedPageCounts(chapterPermalinks),
-          getHistoryPermalinks(chapterPermalinks),
-          getQueuePageTotals(chapterPermalinks),
-        ]);
-        setLocalState({
-          progress: new Map(p.map((r) => [r.chapter_permalink, r])),
-          cacheCounts: new Map(c.map((r) => [r.chapter_permalink, r.n])),
-          readHistorySet: h,
-          queueTotals: qt,
-        });
-      } catch (err) {
-        const msg = errorMessage(err);
-        showBanner(t("series.progressLoadError", { msg }));
-      }
-    })();
-  });
+      void (async () => {
+        try {
+          const [p, c, h, qt] = await Promise.all([
+            getProgressForSeries(permalink),
+            getCachedPageCounts(chapterPermalinks),
+            getHistoryPermalinks(chapterPermalinks),
+            getQueuePageTotals(chapterPermalinks),
+          ]);
+          setLocalState({
+            progress: new Map(p.map((r) => [r.chapter_permalink, r])),
+            cacheCounts: new Map(c.map((r) => [r.chapter_permalink, r.n])),
+            readHistorySet: h,
+            queueTotals: qt,
+          });
+        } catch (err) {
+          const msg = errorMessage(err);
+          showBanner(t("series.progressLoadError", { msg }));
+        }
+      })();
+    },
+  );
   const showSpinner = useDelayedSpinner(() => data.loading);
 
   // Publish the series top-bar actions and update title whenever the data is ready.
   // On mobile the topbar is too narrow for these buttons — render them in-body
   // instead and clear the topbar slot (Phase 5.2).
-  createEffect(() => {
-    const d = data();
-    if (!d) return;
-    const { series, coverPath } = d;
-    const seriesPermalink = series.permalink;
-    const seriesName = series.name;
-    const openUrl = canonicalUrl(seriesTypeToPath(series.type), seriesPermalink);
+  createEffect(
+    () => {
+      const d = data();
+      return d ? { d, mobile: isMobile() } : undefined;
+    },
+    (v) => {
+      if (!v) return;
+      const { series, coverPath } = v.d;
+      const seriesPermalink = series.permalink;
+      const seriesName = series.name;
+      const openUrl = canonicalUrl(seriesTypeToPath(series.type), seriesPermalink);
 
-    setTitle(decodeEntities(seriesName));
-    setSessionTab((current) => {
-      if (!current || current.route.view !== "series") return current;
-      return {
-        ...current,
-        title: seriesName,
-        route: { ...current.route, seriesName },
-      };
+      setTitle(decodeEntities(seriesName));
+      setSessionTab((current) => {
+        if (!current || current.route.view !== "series") return current;
+        return {
+          ...current,
+          title: seriesName,
+          route: { ...current.route, seriesName },
+        };
     });
 
-    if (isMobile()) {
+    if (v.mobile) {
       setActions(null);
       return;
     }
-    setActions(
+    setActions(() => (
       <SeriesActions
         followed={followed}
         busyFollow={busyFollow}
@@ -273,9 +270,10 @@ export function SeriesView() {
         openUrl={series.type === "local" ? "" : openUrl}
         seriesType={series.type}
         onDownloadAll={isContainerType(series.type) ? undefined : () => void handleDownloadAll()}
-      />,
-    );
-  });
+      />
+    ));
+    },
+  );
 
   onCleanup(() => setActions(null));
 

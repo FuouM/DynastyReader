@@ -4,13 +4,15 @@
  * identical classes, icons, titles, and behavior.
  */
 
-import { createEffect, createSignal, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
+
 import { debounce } from "@solid-primitives/scheduled";
 import { navigate, closeSessionMangaTab } from "../stores/router";
 import { showBanner } from "../stores/topbar";
 import { t } from "../i18n";
 import { errorMessage, canonicalUrl } from "../utils/formatting";
 import { openExternal } from "../api/navigation";
+import { writeClipboardText } from "../lib/clipboard";
 import type { ChapterPage } from "../types/api";
 import { Button, Icon } from "soulwindow/solid";
 import {
@@ -44,15 +46,11 @@ export interface ReaderActionsProps {
 }
 
 export function ReaderActions(props: ReaderActionsProps) {
-  const initBookmarked = typeof props.bookmarked === "function" ? props.bookmarked() : props.bookmarked;
-  const [bookmarked, setBookmarked] = createSignal(initBookmarked);
+  const bookmarked = (): boolean =>
+    typeof props.bookmarked === "function" ? props.bookmarked() : props.bookmarked;
+
   const [pending, setPending] = createSignal(false);
   const [copied, setCopied] = createSignal(false);
-
-  createEffect(() => {
-    const val = typeof props.bookmarked === "function" ? props.bookmarked() : props.bookmarked;
-    setBookmarked(val);
-  });
   const unwrap = <T,>(val: T | (() => T)): T => (typeof val === "function" ? (val as () => T)() : val);
   const getSeriesPermalink = () => unwrap(props.ctrl.seriesPermalink);
   const getSeriesName = () => unwrap(props.ctrl.seriesName);
@@ -86,7 +84,7 @@ export function ReaderActions(props: ReaderActionsProps) {
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(chapterUrl());
+      await writeClipboardText(chapterUrl());
       setCopied(true);
       showBanner(t("reader.toolbar.copiedLinkBanner"));
       resetCopied();

@@ -10,10 +10,9 @@
  *    revision / force-reload, and never refetches hidden panes.
  */
 
-import { createEffect, createResource, createSignal } from "solid-js";
+import { createEffect, createSignal, createStore, type Accessor } from "solid-js";
+import { createAsyncResource } from "../lib/async-resource";
 
-import { createStore } from "solid-js/store";
-import type { Accessor } from "solid-js";
 import { activeProvider } from "../stores/provider";
 export interface TopPagerConfig {
   totalPages: number;
@@ -25,7 +24,10 @@ const [pagers, setPagers] = createStore<Record<string, TopPagerConfig | undefine
 
 /** Saves the top-pager config for a tab so switching back restores it instantly. */
 export function setTopPagerFor(tabId: string, cfg: TopPagerConfig): void {
-  setPagers(`${activeProvider()}:${tabId}`, cfg);
+  const key = `${activeProvider()}:${tabId}`;
+  setPagers((s) => {
+    s[key] = cfg;
+  });
 }
 
 /** Reads the saved top-pager config for a tab (undefined when never loaded). */
@@ -97,7 +99,7 @@ export function useTabPane<T>(opts: TabPaneOptions<T>): TabPane<T> {
       provider,
     };
   };
-  const [data, { mutate, refetch }] = createResource(
+  const [data, { mutate, refetch }] = createAsyncResource(
     source,
     // `source` returns false while idle, so the fetcher only ever sees the params object.
     async ({ key, page: p }) => {
@@ -106,12 +108,16 @@ export function useTabPane<T>(opts: TabPaneOptions<T>): TabPane<T> {
     },
   );
 
-  createEffect(() => {
-    activeProvider();
-    setPage(1);
-    lastLoadedKey = "";
-    mutate(undefined);
-  });
+  createEffect(
+    () => activeProvider(),
+    () => {
+      setPage(1);
+      lastLoadedKey = "";
+      mutate(undefined);
+    },
+    { defer: true },
+  );
+
 
   const reset = (): void => {
     setPage(1);

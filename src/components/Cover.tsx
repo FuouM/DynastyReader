@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { convertFileSrc } from "../ipc";
 import { ImageIcon, BookIcon } from "./icons";
 import { Icon } from "soulwindow/solid";
@@ -101,11 +101,9 @@ export function Cover(props: CoverProps) {
   const { withNonce, isRetrying, handleError, retry, reset, error } = useImageRetry();
 
   createEffect(
-    on(
-      () => props.path,
-      () => reset(),
-      { defer: true },
-    ),
+    () => props.path,
+    () => reset(),
+    { defer: true },
   );
 
   const isValidLocalPath = () =>
@@ -232,23 +230,22 @@ export function HydratedCover(props: HydratedCoverProps) {
     coversEnabledSignal();
 
   createEffect(
-    on(
-      () => [props.path, props.coverKey] as const,
-      () => {
-        setFailedPath(null);
-        reset();
-      },
-      { defer: true },
-    ),
+    () => [props.path, props.coverKey] as const,
+    () => {
+      setFailedPath(null);
+      reset();
+    },
+    { defer: true },
   );
 
-  createEffect(() => {
-    const p = resolvedPath();
-    const enabled = coversEnabledSignal();
-    if (wrapEl && !p && enabled) {
-      browseCovers.observe(wrapEl, props.coverKey);
-    }
-  });
+  createEffect(
+    () => ({ p: resolvedPath(), enabled: coversEnabledSignal(), coverKey: props.coverKey }),
+    ({ p, enabled, coverKey }) => {
+      if (wrapEl && !p && enabled) {
+        browseCovers.observe(wrapEl, coverKey);
+      }
+    },
+  );
 
   const triggerRetry = () => {
     if (props.coverKey && props.chapterPermalink) {

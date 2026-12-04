@@ -5,8 +5,7 @@
  * No DOM, no queue, no persistence — keeps `ReaderSession` as thin orchestrator.
  */
 
-import { createMemo, createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createMemo, createSignal as createQueuedSignal, createStore, flush, getOwner } from "solid-js";
 import { t } from "../i18n";
 import { computeSpreads, spreadIndexOf, getAdjacentChapters } from "./reader-spread";
 import type { ChapterPage } from "../types/api";
@@ -21,6 +20,73 @@ import {
   getScrollLock,
 } from "./settings";
 import type { SlotStateKind } from "./reader-queue";
+
+
+/**
+ * Solid 2 queues every write until the next flush, so a read right after a write still sees the
+ * old value. `ReaderSession` and its helpers are imperative code written against 1.x, where a
+ * write outside `batch` took effect at once, and they read state straight back after writing
+ * it. The reader's signals and stores therefore flush after each write made from an event
+ * handler or async callback (no owner), which is what 1.x did. Writes during component setup
+ * (an owner is set) and inside effects (a flush is already running: `flush()` does nothing)
+ * stay queued, as in 1.x. `readerBatch` groups writes into one flush.
+ */
+let batchDepth = 0;
+
+function flushWrite(): void {
+  if (batchDepth === 0 && !getOwner()) flush();
+}
+
+/** Runs `fn` with the reader's writes held back, then flushes them together. */
+export function readerBatch<T>(fn: () => T): T {
+  batchDepth++;
+  try {
+    return fn();
+  } finally {
+    batchDepth--;
+    flushWrite();
+  }
+}
+
+function createSignal<T>(value: T): [get: () => T, set: (v: T | ((prev: T) => T)) => T] {
+  // ownedWrite: the session writes its own state during component setup (route seeding,
+  // already-decoded images), which 1.x allowed.
+  const [get, set] = createQueuedSignal<T>(value as Exclude<T, Function>, { ownedWrite: true });
+  return [
+    get,
+    (v) => {
+      const next = set(v as Exclude<T, Function> | ((prev: T) => T));
+      flushWrite();
+      return next;
+    },
+  ];
+}
+
+/** A keyed record store. Setting a key to `undefined` removes it, as a 1.x store write did. */
+export interface KeyedStore<V> {
+  /** The store (reads track). */
+  0: Readonly<Record<number, V | undefined>>;
+  /** Sets one key, or replaces the whole record with `() => next`. */
+  1: (keyOrReplace: number | (() => Record<number, V | undefined>), value?: V | undefined) => void;
+}
+
+function createKeyedStore<V>(): KeyedStore<V> {
+  const [store, setStore] = createStore<Record<number, V | undefined>>({});
+  const set = (keyOrReplace: number | (() => Record<number, V | undefined>), value?: V | undefined): void => {
+    setStore((draft) => {
+      if (typeof keyOrReplace === "function") {
+        for (const k of Object.keys(draft)) delete draft[Number(k)];
+        Object.assign(draft, keyOrReplace());
+      } else if (value === undefined) {
+        delete draft[keyOrReplace];
+      } else {
+        draft[keyOrReplace] = value;
+      }
+    });
+    flushWrite();
+  };
+  return { 0: store, 1: set };
+}
 
 export interface SlotStateRecord {
   kind: SlotStateKind;
@@ -91,9 +157,9 @@ export interface ReaderState {
   estimatedAspectRatio: () => number;
   setEstimatedAspectRatio: (v: number) => void;
   // Stores
-  cachedPages: ReturnType<typeof createStore<Record<number, string | undefined>>>;
-  slotStates: ReturnType<typeof createStore<Record<number, SlotStateRecord | undefined>>>;
-  pageDimensions: ReturnType<typeof createStore<Record<number, { width: number; height: number } | undefined>>>;
+  cachedPages: KeyedStore<string>;
+  slotStates: KeyedStore<SlotStateRecord>;
+  pageDimensions: KeyedStore<{ width: number; height: number }>;
   // Derived
   isHorizontal: () => boolean;
   isSpread: () => boolean;
@@ -150,19 +216,19 @@ export function createReaderState(): ReaderState {
   const [controlsOpen, setControlsOpen] = createSignal(false);
   const [cachedCount, setCachedCount] = createSignal(0);
   const [estimatedAspectRatio, setEstimatedAspectRatio] = createSignal(0);
-  const cachedPages = createStore<Record<number, string | undefined>>({});
-  const slotStates = createStore<Record<number, SlotStateRecord | undefined>>({});
-  const pageDimensions = createStore<Record<number, { width: number; height: number } | undefined>>({});
+  const cachedPages = createKeyedStore<string>();
+  const slotStates = createKeyedStore<SlotStateRecord>();
+  const pageDimensions = createKeyedStore<{ width: number; height: number }>();
 
   const isHorizontal = createMemo(() => mode() === "paged");
   const isSpread = createMemo(() => mode() === "paged" && pagedLayout() === "spread");
   // Reuse unchanged SpreadGroup objects across recomputes so ReaderStrip's
   // identity-keyed <For> keeps existing spread DOM (no full teardown / image
   // re-decode when widePages or coverOffset changes leave groups identical).
-  const spreads = createMemo<SpreadGroup[]>((prev) => {
+  const spreads = createMemo<SpreadGroup[]>((prev?: SpreadGroup[]) => {
     const next = computeSpreads(pages().length, coverOffset(), (i) => widePages().has(i));
     return next.map((g, idx) => {
-      const p = prev[idx];
+      const p = prev?.[idx];
       return p &&
         p.spreadIndex === g.spreadIndex &&
         p.isWide === g.isWide &&
@@ -172,7 +238,7 @@ export function createReaderState(): ReaderState {
         ? p
         : g;
     });
-  }, []);
+  });
   const slideIndex = createMemo(() => (isSpread() ? spreadIndexOf(spreads(), currentIndex()) : currentIndex()));
 
   const progress = createMemo(() => {

@@ -1,4 +1,4 @@
-import { type Accessor } from "solid-js";
+import type { Accessor } from "solid-js";
 import { createMediaQuery } from "@solid-primitives/media";
 import { createConnectivitySignal } from "@solid-primitives/connectivity";
 import { persistedSignal } from "../lib/persisted-signal";

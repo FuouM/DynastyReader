@@ -7,7 +7,7 @@
  * session manga tab) are ported verbatim from `router.ts`.
  */
 
-import { batch, createSignal, type Setter } from "solid-js";
+import { createSignal, type Setter } from "solid-js";
 import { setActions } from "./topbar";
 import { isMobile } from "./platform";
 import { decodeEntities } from "../utils/formatting";
@@ -46,10 +46,8 @@ const setHistoryForwardStack: Setter<Route[]> = (s) => cur().forward[1](s);
 export const setSessionTab: Setter<SessionMangaTab | null> = (tVal) => cur().sessionTab[1](tVal);
 /** Switches the active content provider and restores its isolated route and history. */
 export function switchProvider(newProvider: ContentProvider): void {
-  batch(() => {
-    setActiveProviderRaw(newProvider);
-    setActions(null);
-  });
+  setActiveProviderRaw(newProvider);
+  setActions(null);
 }
 
 export const canGoBack = () => historyBackStack().length > 0;
@@ -100,41 +98,39 @@ function isSameRoute(a: Route, b: Route): boolean {
 
 /** Navigates to a new route and updates the ephemeral session manga tab if entering a manga/chapter. */
 export function navigate(r: Route): void {
-  batch(() => {
-    if (r.view === "reader" || r.view === "series") {
-      const title = r.seriesName || r.chapterTitle || (r.view === "series" ? t("routes.series") : t("routes.reader"));
-      setSessionTab({
-        title,
-        route: { ...r },
-      });
-    }
+  if (r.view === "reader" || r.view === "series") {
+    const title = r.seriesName || r.chapterTitle || (r.view === "series" ? t("routes.series") : t("routes.reader"));
+    setSessionTab({
+      title,
+      route: { ...r },
+    });
+  }
 
-    // If already at the exact same route/chapter and not navigating history, do not rebuild
-    if (!isNavigatingHistory && isSameRoute(route(), r)) {
-      return;
-    }
+  // If already at the exact same route/chapter and not navigating history, do not rebuild
+  if (!isNavigatingHistory && isSameRoute(route(), r)) {
+    return;
+  }
 
-    // Clear actions before switching routes
-    setActions(null);
-    if (!isNavigatingHistory) {
-      setHistoryBackStack((s) => {
-        const next = [...s, { ...route() }];
-        return next.length > 50 ? next.slice(-50) : next;
-      });
-      // Clear forward history on new branch
-      setHistoryForwardStack([]);
+  // Clear actions before switching routes
+  setActions(null);
+  if (!isNavigatingHistory) {
+    setHistoryBackStack((s) => {
+      const next = [...s, { ...route() }];
+      return next.length > 50 ? next.slice(-50) : next;
+    });
+    // Clear forward history on new branch
+    setHistoryForwardStack([]);
 
-      // Push state into browser history so Android's WebView / Hardware Back gesture triggers popstate
-      if (isMobile()) {
-        try {
-          window.history.pushState({ view: r.view }, "");
-        } catch {
-          // Ignored if history API is restricted
-        }
+    // Push state into browser history so Android's WebView / Hardware Back gesture triggers popstate
+    if (isMobile()) {
+      try {
+        window.history.pushState({ view: r.view }, "");
+      } catch {
+        // Ignored if history API is restricted
       }
     }
-    setRoute(r);
-  });
+  }
+  setRoute(r);
 }
 
 /** Navigates back one step in history stack. */
@@ -152,16 +148,14 @@ export function goBackTo(index: number): void {
   if (!targetRoute) return;
   const popped = back.slice(index + 1);
   const remaining = back.slice(0, index);
-  batch(() => {
-    setHistoryBackStack(remaining);
-    setHistoryForwardStack((s) => [...s, { ...route() }, ...popped.reverse()]);
-    isNavigatingHistory = true;
-    try {
-      navigate(targetRoute);
-    } finally {
-      isNavigatingHistory = false;
-    }
-  });
+  setHistoryBackStack(remaining);
+  setHistoryForwardStack((s) => [...s, { ...route() }, ...popped.reverse()]);
+  isNavigatingHistory = true;
+  try {
+    navigate(targetRoute);
+  } finally {
+    isNavigatingHistory = false;
+  }
 }
 
 export function goForward(): void {
@@ -178,27 +172,23 @@ export function goForwardTo(index: number): void {
   if (!targetRoute) return;
   const remaining = forward.slice(0, index);
   const popped = forward.slice(index + 1);
-  batch(() => {
-    setHistoryForwardStack(remaining);
-    setHistoryBackStack((s) => [...s, { ...route() }, ...popped.reverse()]);
-    isNavigatingHistory = true;
-    try {
-      navigate(targetRoute);
-    } finally {
-      isNavigatingHistory = false;
-    }
-  });
+  setHistoryForwardStack(remaining);
+  setHistoryBackStack((s) => [...s, { ...route() }, ...popped.reverse()]);
+  isNavigatingHistory = true;
+  try {
+    navigate(targetRoute);
+  } finally {
+    isNavigatingHistory = false;
+  }
 }
 
 /** Closes the ephemeral session manga tab. */
 export function closeSessionMangaTab(): void {
-  batch(() => {
-    setSessionTab(null);
-    const v = route().view;
-    if (v === "reader" || v === "series") {
-      navigate({ view: "browse" });
-    }
-  });
+  setSessionTab(null);
+  const v = route().view;
+  if (v === "reader" || v === "series") {
+    navigate({ view: "browse" });
+  }
 }
 
 /** Exits the reader view to the originating non-reader route, or browse view. */

@@ -10,6 +10,7 @@ import { showBanner } from "../stores/topbar";
 import { errorMessage } from "../utils/formatting";
 import { t } from "../i18n";
 import { log } from "../utils/log";
+import { writeClipboardText } from "../lib/clipboard";
 
 interface UseCopyLinkOpts {
   /** Reactive accessor that returns the URL to copy. */
@@ -33,12 +34,10 @@ export function useCopyLink(opts: UseCopyLinkOpts) {
       if (typeof window !== "undefined" && window.focus) {
         window.focus();
       }
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setCopied(true);
-        showBanner(t("reader.toolbar.copiedLinkBanner"));
-        resetCopied();
-      }
+      await writeClipboardText(url);
+      setCopied(true);
+      showBanner(t("reader.toolbar.copiedLinkBanner"));
+      resetCopied();
     } catch (err) {
       log.warn(namespace, "copy link failed:", err);
       showBanner(t("reader.toolbar.copyLinkErrorBanner", { msg: errorMessage(err) }));

@@ -10,13 +10,16 @@
 
 const CHECK_BTN_AUTO_DISMISS_MS = 1500;
 
-import { makeEventListener } from "@solid-primitives/event-listener";
 import type { SearchClass } from "../types/api";
-import { createEffect, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createSignal, onCleanup, onSettled, Show } from "solid-js";
+
+import type { JSX } from "@solidjs/web";
 import { persistedSignal } from "../lib/persisted-signal";
 import { isMobile } from "../stores/platform";
 import { navigate, route, setRoute, type BrowseTabId } from "../stores/router";
 import { showBanner } from "../stores/topbar";
+import { readClipboardText } from "../lib/clipboard";
+import { errorMessage } from "../utils/formatting";
 import { t } from "../i18n";
 import { triggerHaptic } from "../utils/haptics";
 import { parseDynastyUrl, parseDynastyEntityUrl, parseMangaDexUrl } from "../api/navigation";
@@ -88,13 +91,15 @@ export function BrowseView() {
     serialize: String,
     deserialize: (v) => v === "true",
   });
+  const activeTab = (): BrowseTabId => route().browseTab ?? "releases";
   const [searchGoSearchTabOverride, setSearchGoSearchTabOverride] = createSignal<boolean | null>(null);
 
-  createEffect(() => {
-    if (activeTab() !== "search") {
-      setSearchGoSearchTabOverride(null);
-    }
-  });
+  createEffect(
+    () => activeTab() !== "search",
+    (notSearch) => {
+      if (notSearch) setSearchGoSearchTabOverride(null);
+    },
+  );
 
   const isSearchGoCollapsed = () => {
     if (activeTab() === "search") {
@@ -119,37 +124,37 @@ export function BrowseView() {
     getCacheRevision() +
     getFollowedRevision() +
     (activeProvider() === "mangadex" ? getWhitelistRevision() : 0);
-  const activeTab = (): BrowseTabId => route().browseTab ?? "releases";
   const tabScrollPositions = new Map<string, number>();
   let lastActiveKey = `${activeProvider()}:${activeTab()}`;
   let wasBrowseActive = route().view === "browse";
   let restoringScroll = false;
 
-  createEffect(() => {
-    const isBrowse = route().view === "browse";
-    if (isBrowse) {
-      const currentKey = `${activeProvider()}:${activeTab()}`;
-      if (!wasBrowseActive || currentKey !== lastActiveKey) {
-        lastActiveKey = currentKey;
-        wasBrowseActive = true;
-        const saved = tabScrollPositions.get(currentKey) ?? 0;
-        restoringScroll = true;
-        requestAnimationFrame(() => {
+  createEffect(
+    () => (route().view === "browse" ? `${activeProvider()}:${activeTab()}` : null),
+    (currentKey) => {
+      if (currentKey !== null) {
+        if (!wasBrowseActive || currentKey !== lastActiveKey) {
+          lastActiveKey = currentKey;
+          wasBrowseActive = true;
+          const saved = tabScrollPositions.get(currentKey) ?? 0;
+          restoringScroll = true;
           requestAnimationFrame(() => {
-            const paneEl = document.getElementById("ds-pane-browse");
-            if (paneEl && route().view === "browse") {
-              paneEl.scrollTop = saved;
-            }
             requestAnimationFrame(() => {
-              restoringScroll = false;
+              const paneEl = document.getElementById("ds-pane-browse");
+              if (paneEl && route().view === "browse") {
+                paneEl.scrollTop = saved;
+              }
+              requestAnimationFrame(() => {
+                restoringScroll = false;
+              });
             });
           });
-        });
-      }
-    } else {
-      wasBrowseActive = false;
+        }
+      } else {
+        wasBrowseActive = false;
     }
-  });
+    },
+  );
   const [pendingSearch, setPendingSearch] = createSignal<{
     searchQuery?: string;
     withTag?: string;
@@ -171,16 +176,20 @@ export function BrowseView() {
   // Consume transient search directives (search-box submit, tag pill click,
   // in-app search link) at the dispatch boundary, then clear them from the
   // route so re-activating the tab shows the persisted live-search state.
-  createEffect(() => {
-    const r = route();
-    if (r.view !== "browse") return;
-    if ((r.browseTab ?? "releases") !== "search") return;
-    if (r.searchQuery === undefined && r.withTag === undefined && r.searchClass === undefined) return;
-    setPendingSearch({ searchQuery: r.searchQuery, withTag: r.withTag, searchClass: r.searchClass });
-    untrack(() => {
+  createEffect(
+    () => {
+      const r = route();
+      if (r.view !== "browse") return null;
+      if ((r.browseTab ?? "releases") !== "search") return null;
+      if (r.searchQuery === undefined && r.withTag === undefined && r.searchClass === undefined) return null;
+      return r;
+    },
+    (r) => {
+      if (!r) return;
+      setPendingSearch({ searchQuery: r.searchQuery, withTag: r.withTag, searchClass: r.searchClass });
       setRoute({ ...r, searchQuery: undefined, withTag: undefined, searchClass: undefined });
-    });
-  });
+    },
+  );
 
   const runSearch = (query: string): void => {
     const q = query.trim();
@@ -252,12 +261,19 @@ export function BrowseView() {
   };
 
   const pasteUrl = async (): Promise<void> => {
+    let text: string;
     try {
-      const text = (await navigator.clipboard.readText()) || "";
-      if (text) setUrlValue(text.trim());
+      text = (await readClipboardText()).trim();
     } catch (err) {
       log.warn("browse-view", "clipboard read failed:", err);
+      showBanner(t("browse.searchAndGo.pasteError", { msg: errorMessage(err) }));
+      return;
     }
+    if (!text) {
+      showBanner(t("browse.searchAndGo.pasteEmpty"));
+      return;
+    }
+    setUrlValue(text);
   };
 
   const toggleSearchGo = (): void => {
@@ -304,9 +320,18 @@ export function BrowseView() {
   const PULL_THRESHOLD_PX = 48;
   const PULL_RELEASE_PX = 36;
 
-  onMount(() => {
+  // The pane div belongs to App, so it is only in the document once this view has settled.
+  onSettled(() => {
     const paneEl = document.getElementById("ds-pane-browse");
     if (!paneEl) return;
+    const listen = <K extends keyof HTMLElementEventMap>(
+      type: K,
+      fn: (ev: HTMLElementEventMap[K]) => void,
+      opts: AddEventListenerOptions,
+    ): (() => void) => {
+      paneEl.addEventListener(type, fn as EventListener, opts);
+      return () => paneEl.removeEventListener(type, fn as EventListener, opts);
+    };
     const onTouchStart = (ev: TouchEvent): void => {
       if (!isMobile()) return;
       if (checkBtn() === "checking") return;
@@ -358,17 +383,20 @@ export function BrowseView() {
       }
       resetPull();
     };
-    makeEventListener(paneEl, "touchstart", onTouchStart, { passive: true });
-    makeEventListener(paneEl, "touchmove", onTouchMove, { passive: false });
-    makeEventListener(paneEl, "touchend", onTouchEnd, { passive: true });
-    makeEventListener(paneEl, "touchcancel", resetPull, { passive: true });
+    const offs = [
+      listen("touchstart", onTouchStart, { passive: true }),
+      listen("touchmove", onTouchMove, { passive: false }),
+      listen("touchend", onTouchEnd, { passive: true }),
+      listen("touchcancel", resetPull, { passive: true }),
+    ];
     const onScroll = (): void => {
       if (restoringScroll) return;
       if (route().view === "browse" && paneEl.offsetParent !== null) {
         tabScrollPositions.set(`${activeProvider()}:${activeTab()}`, paneEl.scrollTop);
       }
     };
-    makeEventListener(paneEl, "scroll", onScroll, { passive: true });
+    offs.push(listen("scroll", onScroll, { passive: true }));
+    return () => offs.forEach((off) => off());
   });
 
   const checkBtnIcon = (): JSX.Element => {
@@ -396,8 +424,7 @@ export function BrowseView() {
     >
       <Show when={isMobile() && pullOffset() > 0}>
         <div
-          class="ds-pull-refresh-indicator"
-          classList={{ ready: pullReady() }}
+          class={["ds-pull-refresh-indicator", { ready: pullReady() }]}
           style={{
             opacity: String(Math.min(1, pullOffset() / 24)),
           }}
@@ -524,8 +551,7 @@ export function BrowseView() {
       <div id="ds-browse-content" class="ds-browse-content">
         <div
           id="ds-browse-tab-releases"
-          class="ds-browse-tab-pane"
-          classList={{ "ds-hidden": !activeFor("releases")() }}
+          class={["ds-browse-tab-pane", { "ds-hidden": !activeFor("releases")() }]}
         >
           <BrowseFeed
             tabId="releases"
@@ -536,8 +562,7 @@ export function BrowseView() {
         </div>
         <div
           id="ds-browse-tab-added"
-          class="ds-browse-tab-pane"
-          classList={{ "ds-hidden": !activeFor("added")() }}
+          class={["ds-browse-tab-pane", { "ds-hidden": !activeFor("added")() }]}
         >
           <BrowseFeed
             tabId="added"
@@ -548,8 +573,7 @@ export function BrowseView() {
         </div>
         <div
           id="ds-browse-tab-downloaded"
-          class="ds-browse-tab-pane"
-          classList={{ "ds-hidden": !activeFor("downloaded")() }}
+          class={["ds-browse-tab-pane", { "ds-hidden": !activeFor("downloaded")() }]}
         >
           <BrowseDownloaded
             tabId="downloaded"
@@ -560,8 +584,7 @@ export function BrowseView() {
         </div>
         <div
           id="ds-browse-tab-series-dir"
-          class="ds-browse-tab-pane"
-          classList={{ "ds-hidden": !activeFor("series-dir")() }}
+          class={["ds-browse-tab-pane", { "ds-hidden": !activeFor("series-dir")() }]}
         >
           <BrowseDirectory
             kind="series"
@@ -573,8 +596,7 @@ export function BrowseView() {
         </div>
         <div
           id="ds-browse-tab-tags-dir"
-          class="ds-browse-tab-pane"
-          classList={{ "ds-hidden": !activeFor("tags-dir")() }}
+          class={["ds-browse-tab-pane", { "ds-hidden": !activeFor("tags-dir")() }]}
         >
           <BrowseDirectory
             kind="tags"
@@ -586,8 +608,7 @@ export function BrowseView() {
         </div>
         <div
           id="ds-browse-tab-search"
-          class="ds-browse-tab-pane"
-          classList={{ "ds-hidden": !activeFor("search")() }}
+          class={["ds-browse-tab-pane", { "ds-hidden": !activeFor("search")() }]}
         >
           <BrowseSearch
             active={activeFor("search")}

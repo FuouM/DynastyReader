@@ -1,5 +1,6 @@
-import { createSignal, createEffect, onMount, onCleanup, Show } from "solid-js";
-import { makeEventListener } from "@solid-primitives/event-listener";
+import { createSignal, createEffect, onCleanup, Show } from "solid-js";
+import { addListener } from "../lib/dom-listen";
+
 import type { ReaderSession } from "./reader-session";
 import { t } from "../i18n";
 import { CheckIcon } from "../components/icons";
@@ -112,15 +113,14 @@ export function ReaderProgressWrap(props: ReaderProgressWrapProps) {
   };
 
   // Expose keyboard-driven page-jump focus to the session (QoL-R2).
-  onMount(() => {
-    s.pageJumpFocusHook = openEditor;
-  });
+  s.pageJumpFocusHook = openEditor;
   onCleanup(() => {
     if (s.pageJumpFocusHook === openEditor) s.pageJumpFocusHook = null;
   });
 
-  createEffect(() => {
-    if (editing() && inputRef) {
+  // Runs after the editor renders, so inputRef is set by then.
+  createEffect(editing, (isEditing) => {
+    if (isEditing && inputRef) {
       inputRef.focus();
       inputRef.select();
     }
@@ -159,11 +159,11 @@ export function ReaderProgressWrap(props: ReaderProgressWrapProps) {
   };
 
   // Bound only while the page-jump editor is open so the document-level
-  // listener does not fire on every click app-wide (RD-M2). makeEventListener
-  // auto-removes on effect re-run / disposal.
-  createEffect(() => {
-    if (!editing() || typeof document === "undefined") return;
-    makeEventListener(document, "mousedown", handleClickOutside);
+  // listener does not fire on every click app-wide (RD-M2). The returned cleanup
+  // removes it on effect re-run / disposal.
+  createEffect(editing, (isEditing) => {
+    if (!isEditing || typeof document === "undefined") return;
+    return addListener(document, "mousedown", handleClickOutside);
   });
 
   const tooltip = () => {
@@ -175,10 +175,9 @@ export function ReaderProgressWrap(props: ReaderProgressWrapProps) {
     <div class="ds-reader-progress-wrap">
       <div
         ref={pillRef}
-        class="ds-reader-progress-pill"
-        classList={{ "ds-reader-progress-pill--editing": editing() }}
+        class={["ds-reader-progress-pill", { "ds-reader-progress-pill--editing": editing() }]}
         title={tooltip()}
-        tabIndex={editing() ? -1 : 0}
+        tabindex={editing() ? -1 : 0}
         role={editing() ? undefined : "button"}
         aria-label={t("reader.toolbar.jumpToPage")}
         onClick={(e) => {
@@ -246,15 +245,14 @@ export function ReaderProgressWrap(props: ReaderProgressWrapProps) {
       </div>
       <div
         ref={trackRef}
-        class="ds-reader-progress-track"
-        classList={{ "is-scrubbing": isScrubbing() }}
+        class={["ds-reader-progress-track", { "is-scrubbing": isScrubbing() }]}
         title={t("reader.toolbar.scrubberTooltip")}
         role="slider"
         aria-label={t("reader.toolbar.jumpToPage")}
         aria-valuemin={1}
         aria-valuemax={s.pages().length}
         aria-valuenow={s.currentIndex() + 1}
-        tabIndex={0}
+        tabindex={0}
         onPointerDown={handleTrackPointerDown}
         onPointerMove={handleTrackPointerMove}
         onPointerUp={handleTrackPointerUp}

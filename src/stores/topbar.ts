@@ -6,7 +6,8 @@
  * (`setTitle`, `showBanner`, `setActions`).
  */
 
-import { createSignal, type JSX } from "solid-js";
+import { createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { debounce } from "@solid-primitives/scheduled";
 
 export const [banner, setBanner] = createSignal<string | null>(null);
@@ -17,9 +18,16 @@ export const dismissBanner = debounce(() => {
   setBannerAction(null);
 }, 4000);
 
-export type ActionsContent = JSX.Element | null;
+/** Renders the current view's top-bar actions. A function, not an element: the Topbar calls it
+ * inside its own tree, so the components it creates have an owner (an effect's apply phase,
+ * where views publish their actions, has none in Solid 2). */
+export type ActionsContent = (() => JSX.Element) | null;
 
-export const [actions, setActions] = createSignal<ActionsContent>(null);
+const [actionsRender, setActionsRender] = createSignal<ActionsContent>(null);
+export const actions = actionsRender;
+export function setActions(render: ActionsContent): void {
+  setActionsRender(() => render);
+}
 export const [title, setTitle] = createSignal<string>("Browse");
 
 export interface ShowBannerOptions {

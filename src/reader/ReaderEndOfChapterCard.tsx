@@ -210,11 +210,10 @@ export function ReaderEndOfChapterCard(props: { session: ReaderSession }) {
   return (
     <div
       ref={cardRef}
-      class="ds-chapter-end-card"
-      classList={{
+      class={["ds-chapter-end-card", {
         "ds-chapter-end-card--ready-left": swipeReady() === "left",
         "ds-chapter-end-card--ready-right": swipeReady() === "right",
-      }}
+      }]}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}

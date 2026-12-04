@@ -3,7 +3,8 @@
  * lifecycle hook for Library panes. Extracted to eliminate 4x duplication in `panes.tsx`.
  */
 
-import { createEffect, createResource, createSignal, on, onMount, type Accessor, type Resource } from "solid-js";
+import { createEffect, createSignal, onSettled, type Accessor } from "solid-js";
+import { createAsyncResource, type AsyncResource } from "../lib/async-resource";
 import { useDelayedSpinner } from "soulwindow/solid";
 import { activeProvider } from "../stores/provider";
 /**
@@ -57,7 +58,7 @@ export interface UseLibraryPaneResourceOptions<T> {
 export interface LibraryPaneResourceResult<T> {
   page: Accessor<number>;
   setPage: (p: number | ((prev: number) => number)) => void;
-  data: Resource<T>;
+  data: AsyncResource<T>;
   refetch: () => Promise<unknown>;
   showSpinner: Accessor<boolean>;
   error: Accessor<unknown>;
@@ -67,7 +68,8 @@ export function useLibraryPaneResource<T>(
   options: UseLibraryPaneResourceOptions<T>,
 ): LibraryPaneResourceResult<T> {
   const pageKey = options.id ?? options.getRevision;
-  const [page, setPageRaw] = createSignal(getProviderPage(activeProvider(), pageKey));
+  // Follows the provider: switching providers restores that provider's remembered page.
+  const [page, setPageRaw] = createSignal(() => getProviderPage(activeProvider(), pageKey));
   const setPage = (p: number | ((prev: number) => number)): void => {
     setPageRaw((prev) => {
       const next = typeof p === "function" ? p(prev) : p;
@@ -76,24 +78,17 @@ export function useLibraryPaneResource<T>(
     });
   };
 
-  createEffect(() => {
-    const prov = activeProvider();
-    setPageRaw(getProviderPage(prov, pageKey));
-  });
-
   if (options.deps) {
     createEffect(
-      on(
-        options.deps,
-        () => {
-          setPage(1);
-        },
-        { defer: true },
-      ),
+      options.deps,
+      () => {
+        setPage(1);
+      },
+      { defer: true },
     );
   }
 
-  const [data, { refetch }] = createResource(
+  const [data, { refetch }] = createAsyncResource(
     () => ({
       page: page(),
       rev: options.getRevision(),
@@ -105,18 +100,20 @@ export function useLibraryPaneResource<T>(
 
   // Clamp the page when deletions shrink the result set, otherwise the user
   // is stranded on an empty page with the pager hidden.
-  createEffect(() => {
-    const d = data();
-    if (d === undefined) return;
-    const total = extractTotalPages(d);
-    if (total === undefined) return;
-    const clamped = Math.max(1, total);
-    if (page() > clamped) setPage(clamped);
-  });
+  createEffect(
+    () => {
+      const d = data();
+      const total = d === undefined ? undefined : extractTotalPages(d);
+      return total === undefined ? undefined : { clamped: Math.max(1, total), page: page() };
+    },
+    (v) => {
+      if (v && v.page > v.clamped) setPage(v.clamped);
+    },
+  );
 
   const showSpinner = useDelayedSpinner(() => data.loading);
 
-  onMount(() => {
+  onSettled(() => {
     options.register?.({
       refetch: async () => refetch(),
       reset: () => setPage(1),
