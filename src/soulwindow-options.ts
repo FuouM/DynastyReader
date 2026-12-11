@@ -18,4 +18,9 @@ export const SOULWINDOW_OPTIONS = {
   metaId: "ds-theme-color-meta",
   themes: THEMES,
   density: "comfortable",
+  // SoulWindow's layout switch: Auto, Desktop, Mobile (Apple HIG sizes) or Mobile dense (the older,
+  // denser phone layout). The choice is saved as ds-layout; an older ds-ui-mode is read when nothing
+  // newer is saved, and its "mobile" becomes Mobile dense, so nobody's pick changes under them.
+  // The layout sets all sizes, so density stays "comfortable".
+  layout: "auto",
 } as const satisfies SoulWindowOptions;

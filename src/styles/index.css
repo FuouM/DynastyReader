@@ -46,9 +46,9 @@ body {
   flex-wrap: nowrap;
   gap: 4px;
   width: 100%;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   box-sizing: border-box;
   min-width: 0;
 }
@@ -68,7 +68,7 @@ body {
   max-width: 180px;
   min-width: 44px;
   flex: 0 1 auto;
-  height: 24px;
+  height: var(--sw-control-h);
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -123,7 +123,7 @@ body {
 
 
 .ds-offline-pill {
-  height: 24px;
+  height: var(--sw-control-h);
   padding: 0 6px;
   font-size: var(--font-xs);
   font-weight: 600;
@@ -154,7 +154,7 @@ body {
   background: var(--sys-button-bg, #f0f0f0);
   border-radius: var(--radius-1);
   overflow: hidden;
-  height: 24px;
+  height: var(--sw-control-h);
   box-sizing: border-box;
 }
 .ds-segmented-btn {
@@ -176,9 +176,9 @@ body {
   box-sizing: border-box;
 }
 .ds-segmented-btn:not(:has(.ds-btn-text)) {
-  width: 24px;
-  min-width: 24px;
-  max-width: 24px;
+  width: var(--sw-icon-btn);
+  min-width: var(--sw-icon-btn);
+  max-width: var(--sw-icon-btn);
   height: 100%;
   min-height: 0;
   max-height: 100%;
@@ -226,10 +226,10 @@ body {
   background: transparent !important;
 }
 .ds-nav-history-btn {
-  width: 24px !important;
+  width: var(--sw-icon-btn) !important;
   height: 100% !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
+  min-width: var(--sw-icon-btn) !important;
+  max-width: var(--sw-icon-btn) !important;
   min-height: 0 !important;
   max-height: 100% !important;
   padding: 0 !important;
@@ -371,9 +371,9 @@ body {
     display: none;
   }
   #ds-actions .win-button {
-    width: 24px;
-    min-width: 24px;
-    height: 24px;
+    width: var(--sw-icon-btn);
+    min-width: var(--sw-icon-btn);
+    height: var(--sw-icon-btn);
     padding: 0 4px;
   }
 }
@@ -646,8 +646,8 @@ body {
   font-size: var(--font-sm);
   padding: 0 8px;
   font-weight: 500;
-  height: 24px;
-  min-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
   border-radius: 0;
   box-sizing: border-box;
   display: inline-flex;
@@ -887,9 +887,9 @@ body {
   margin-top: 2px;
 }
 .ds-chapter-action-btn {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
+  width: calc(var(--sw-row-action) - 2px);
+  height: calc(var(--sw-row-action) - 2px);
+  min-width: calc(var(--sw-row-action) - 2px);
   padding: 0;
   border-radius: 3px;
   opacity: 0.65;
@@ -1028,18 +1028,18 @@ body {
   justify-content: space-between;
   border-bottom: 1px solid var(--sys-border-dark, #b0b0b0);
   padding: 4px 8px;
-  height: 32px;
-  min-height: 32px;
-  max-height: 32px;
+  height: var(--sw-header-h);
+  min-height: var(--sw-header-h);
+  max-height: var(--sw-header-h);
   box-sizing: border-box;
   flex-shrink: 0;
 }
 .ds-modal-close {
   font-size: var(--font-md);
   padding: 0;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
+  width: var(--sw-icon-btn);
+  min-width: var(--sw-icon-btn);
+  height: var(--sw-icon-btn);
   display: inline-flex;
   align-items: center;
   justify-content: center;

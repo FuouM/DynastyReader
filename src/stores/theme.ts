@@ -6,9 +6,10 @@
  * options feed the pre-paint boot script that vite.config.ts injects into index.html.
  */
 import { createRoot } from "solid-js";
-import { createSoulWindow, type ThemeDef } from "soulwindow/runtime";
+import { createSoulWindow, MOBILE_QUERY, type ThemeDef } from "soulwindow/runtime";
 import { useSoulWindow } from "soulwindow/solid/store";
 import { SOULWINDOW_OPTIONS, THEMES } from "../soulwindow-options";
+import { isNativeMobileDevice } from "../utils/device";
 
 export type AppTheme = keyof typeof THEMES;
 
@@ -18,7 +19,11 @@ function isAppTheme(id: string): id is AppTheme {
   return id in THEME_REGISTRY;
 }
 
-export const sw = createSoulWindow(SOULWINDOW_OPTIONS);
+// On a phone or tablet app, "auto" is always the mobile layout, whatever the window width.
+export const sw = createSoulWindow({
+  ...SOULWINDOW_OPTIONS,
+  mobileQuery: isNativeMobileDevice() ? "all" : MOBILE_QUERY,
+});
 
 // App-lifetime subscription: the root is never disposed.
 const signals = createRoot(() => useSoulWindow(sw));

@@ -51,6 +51,24 @@ export function DisplaySettings() {
   return (
     <GroupBox id="ds-settings-sec-display" title={<IconText icon={<Icon name="aspect-ratio" />}>{t("settings.display.title")}</IconText>}>
       <div class="ds-col">
+        {/* Interface Layout (Auto / Desktop / Mobile / Mobile dense) */}
+        <SettingsRow
+          label={t("settings.display.uiMode")}
+          desc={t("settings.display.uiModeDesc")}
+          divider
+        >
+          <SegmentedSwitch
+            id="ds-settings-uimode-switch"
+            value={uiMode()}
+            onChange={setUiMode}
+            options={[
+              { id: "ds-settings-uimode-auto", value: "auto", icon: <Icon name="display" />, text: t("settings.display.uiModeAuto"), title: t("settings.display.uiModeAutoTooltip") },
+              { id: "ds-settings-uimode-desktop", value: "desktop", icon: <Icon name="pc-display" />, text: t("settings.display.uiModeDesktop"), title: t("settings.display.uiModeDesktopTooltip") },
+              { id: "ds-settings-uimode-mobile", value: "mobile", icon: <Icon name="phone" />, text: t("settings.display.uiModeMobile"), title: t("settings.display.uiModeMobileTooltip") },
+              { id: "ds-settings-uimode-mobile-dense", value: "mobile-dense", icon: <Icon name="grid-3x3-gap" />, text: t("settings.display.uiModeMobileDense"), title: t("settings.display.uiModeMobileDenseTooltip") },
+            ]}
+          />
+        </SettingsRow>
         {/* Content Source */}
         <SettingsRow
           label={t("settings.display.contentSource")}
@@ -281,23 +299,6 @@ export function DisplaySettings() {
           />
         </SettingsRow>
 
-        {/* Interface Layout (Auto / Desktop / Mobile) */}
-        <SettingsRow
-          label={t("settings.display.uiMode")}
-          desc={t("settings.display.uiModeDesc")}
-          divider
-        >
-          <SegmentedSwitch
-            id="ds-settings-uimode-switch"
-            value={uiMode()}
-            onChange={setUiMode}
-            options={[
-              { id: "ds-settings-uimode-auto", value: "auto", icon: <Icon name="display" />, text: t("settings.display.uiModeAuto"), title: t("settings.display.uiModeAutoTooltip") },
-              { id: "ds-settings-uimode-desktop", value: "desktop", icon: <Icon name="pc-display" />, text: t("settings.display.uiModeDesktop"), title: t("settings.display.uiModeDesktopTooltip") },
-              { id: "ds-settings-uimode-mobile", value: "mobile", icon: <Icon name="phone" />, text: t("settings.display.uiModeMobile"), title: t("settings.display.uiModeMobileTooltip") },
-            ]}
-          />
-        </SettingsRow>
       </div>
     </GroupBox>
   );

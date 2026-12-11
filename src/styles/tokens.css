@@ -47,3 +47,45 @@
     --ds-reader-divider: rgba(0, 0, 0, 0.06);
   }
 }
+
+/* Phone sizes for DynastyReader's own chrome (mobile.css), one set per mobile layout.
+ *   mobile        follows SoulWindow's HIG sizes (44pt targets, 44pt bar, 49pt tab bar, 16pt
+ *                 margins), so a change upstream reaches the topbar, reader HUD and sheets here too
+ *   mobile-dense  the older, denser phone layout, kept exactly as it was (24px controls, 32px row
+ *                 actions, 32px bar, 50px tab bar) */
+@layer tokens {
+  :root[data-layout="mobile"] {
+    --ds-m-target: var(--sw-control-h);
+    --ds-m-row-action: var(--sw-row-action);
+    --ds-m-bar-h: var(--sw-appbar-h);
+    --ds-m-tabbar-h: var(--sw-bottom-nav-h);
+    --ds-m-gutter: var(--sw-gutter);
+    --ds-m-icon: 20px;
+    --ds-m-bar-pad: env(safe-area-inset-top, 0px) calc(8px + env(safe-area-inset-right, 0px)) 0
+      calc(8px + env(safe-area-inset-left, 0px));
+    --ds-m-reader-nav-h: calc(var(--sw-control-h) + 16px);
+    --ds-m-reader-nav-pad: 8px calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px))
+      calc(8px + env(safe-area-inset-left, 0px));
+    --ds-m-banner-bottom: calc(var(--sw-bottom-nav-h) + 8px);
+    --ds-m-chip-min: var(--sw-control-h);
+    --ds-m-cache-btn: var(--sw-control-h);
+    --ds-m-font-tiny: var(--font-xs);
+  }
+  :root[data-layout="mobile-dense"] {
+    --ds-m-target: 24px;
+    --ds-m-row-action: 32px;
+    --ds-m-bar-h: 32px;
+    --ds-m-tabbar-h: 50px;
+    --ds-m-gutter: 14px;
+    --ds-m-icon: 14px;
+    --ds-m-bar-pad: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 4px
+      calc(8px + env(safe-area-inset-left, 0px));
+    --ds-m-reader-nav-h: 44px;
+    --ds-m-reader-nav-pad: 6px calc(8px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px))
+      calc(8px + env(safe-area-inset-left, 0px));
+    --ds-m-banner-bottom: 60px;
+    --ds-m-chip-min: 28px;
+    --ds-m-cache-btn: 26px;
+    --ds-m-font-tiny: 9.5px;
+  }
+}

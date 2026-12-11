@@ -1,7 +1,8 @@
 @layer mobile {
 /**
  * Mobile and narrow-viewport responsive stylesheet for DynastyReader.
- * Gated by `#ds-root[data-mobile]` and media queries.
+ * Gated by `#ds-root[data-mobile]` (either mobile layout) and media queries. Sizes come from the
+ * --ds-m-* tokens in tokens.css: one set for "Mobile" (Apple HIG) and one for "Mobile dense".
  */
 
 /* Mobile-style narrow disappearing overlay scrollbar */
@@ -58,15 +59,15 @@
 #ds-root[data-mobile] .ds-settings-content {
   overscroll-behavior-y: contain;
 }
-/* Compact Mobile Topbar */
-/* Compact Mobile Topbar — exactly 32px high, 24px buttons, 4px/8px padding */
+/* Mobile navigation bar: 44pt with 44pt buttons in "Mobile" (Apple HIG), 32px with 24px buttons in
+ * "Mobile dense"; WinForms chrome in both. */
 #ds-root[data-mobile] #ds-topbar {
   flex-direction: row;
   align-items: center;
-  height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  min-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  max-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 4px calc(8px + env(safe-area-inset-left, 0px)) !important;
+  height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  min-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  max-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  padding: var(--ds-m-bar-pad) !important;
   box-sizing: border-box !important;
 }
 
@@ -75,14 +76,14 @@
   align-items: center;
   width: 100%;
   gap: 4px;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--ds-m-target);
+  min-height: var(--ds-m-target);
+  max-height: var(--ds-m-target);
 }
 #ds-root[data-mobile] #ds-nav-history {
   display: inline-flex;
   align-items: stretch;
-  height: 24px;
+  height: var(--ds-m-target);
 }
 
 #ds-root[data-mobile] #ds-view-switch,
@@ -91,25 +92,25 @@
   display: none !important;
 }
 #ds-root[data-mobile] #ds-nav-history .ds-segmented-btn {
-  width: 24px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   box-sizing: border-box !important;
-  font-size: 13px !important;
+  font-size: var(--font-lg) !important;
   touch-action: none;
   -webkit-touch-callout: none;
 }
 
 #ds-root[data-mobile] #ds-title {
-  font-size: 13px;
+  font-size: var(--font-lg);
   font-weight: 600;
   flex: 1 1 auto;
   text-align: left;
@@ -141,19 +142,19 @@
   display: none !important;
 }
 #ds-root[data-mobile] #ds-actions .win-button {
-  width: 24px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   box-sizing: border-box !important;
-  font-size: 13px !important;
+  font-size: var(--font-lg) !important;
 }
 #ds-root[data-mobile] #ds-topbar-tools {
   display: inline-flex;
@@ -162,29 +163,29 @@
   flex-shrink: 0;
 }
 #ds-root[data-mobile] #ds-topbar-tools .ds-btn-icon {
-  width: 24px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   box-sizing: border-box !important;
-  font-size: 13px !important;
+  font-size: var(--font-lg) !important;
 }
 #ds-root[data-mobile] #ds-topbar-downloads-btn {
   width: auto !important;
-  min-width: 28px !important;
+  min-width: var(--ds-m-chip-min) !important;
   max-width: none !important;
-  height: 24px !important;
+  height: var(--ds-m-target) !important;
   aspect-ratio: auto !important;
   padding: 0 5px !important;
   gap: 3px !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   font-weight: 600 !important;
   white-space: nowrap !important;
   flex-shrink: 0 !important;
@@ -196,15 +197,15 @@
 @media (orientation: landscape) {
   /* landscape OR tablet-wide (≥600px): restore desktop-style inline layout */
   #ds-root[data-mobile] #ds-topbar {
-    padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 4px calc(8px + env(safe-area-inset-left, 0px)) !important;
-    height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-    min-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-    max-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
+    padding: var(--ds-m-bar-pad) !important;
+    height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+    min-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+    max-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
   }
   #ds-root[data-mobile] #ds-topbar-main {
-    height: 24px !important;
-    min-height: 24px !important;
-    max-height: 24px !important;
+    height: var(--ds-m-target) !important;
+    min-height: var(--ds-m-target) !important;
+    max-height: var(--ds-m-target) !important;
     gap: 4px !important;
   }
   #ds-root[data-mobile] #ds-bottom-nav {
@@ -223,7 +224,7 @@
   bottom: 0;
   left: 0;
   right: 0;
-  height: calc(50px + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--ds-m-tabbar-h) + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--sys-button-bg, #f0f0f0);
   border-top: 1px solid var(--sys-border-dark, #b0b0b0);
@@ -242,7 +243,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  font-size: 11px;
+  font-size: var(--font-sm);
   font-weight: 500;
   background: transparent;
   border: none;
@@ -305,13 +306,13 @@
 #ds-root[data-mobile] .ds-item-actions .ds-btn-icon,
 #ds-root[data-mobile] .ds-feed-actions .ds-btn-icon {
   padding: 0 !important;
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  max-width: 32px !important;
-  min-height: 32px !important;
-  max-height: 32px !important;
-  font-size: 14px !important;
+  width: var(--ds-m-row-action) !important;
+  height: var(--ds-m-row-action) !important;
+  min-width: var(--ds-m-row-action) !important;
+  max-width: var(--ds-m-row-action) !important;
+  min-height: var(--ds-m-row-action) !important;
+  max-height: var(--ds-m-row-action) !important;
+  font-size: var(--ds-m-icon) !important;
   aspect-ratio: 1 / 1 !important;
   display: inline-flex !important;
   align-items: center !important;
@@ -323,7 +324,7 @@
 #ds-root[data-mobile] .ds-item-actions .win-button .bi,
 #ds-root[data-mobile] .ds-feed-actions .win-button i,
 #ds-root[data-mobile] .ds-feed-actions .win-button .bi {
-  font-size: 14px;
+  font-size: var(--ds-m-icon);
 }
 #ds-root[data-mobile] .ds-item-actions .win-button .ds-btn-text,
 #ds-root[data-mobile] .ds-feed-actions .win-button .ds-btn-text {
@@ -331,7 +332,7 @@
 }
 
 #ds-root[data-mobile] .ds-subtab i {
-  font-size: 11px;
+  font-size: var(--font-sm);
 }
 /* Browse sub-tabs & pager layout on mobile */
 #ds-root[data-mobile] .ds-subtabs {
@@ -362,9 +363,9 @@
 #ds-root[data-mobile] .ds-subtab {
   flex: 0 0 auto;
   white-space: nowrap;
-  height: 24px;
-  min-height: 24px;
-  font-size: 11px;
+  height: var(--ds-m-target);
+  min-height: var(--ds-m-target);
+  font-size: var(--font-sm);
   padding: 0 8px;
   display: inline-flex;
   align-items: center;
@@ -375,24 +376,13 @@
 }
 
 #ds-root[data-mobile] .ds-subtab-count {
-  font-size: 9.5px;
+  font-size: var(--ds-m-font-tiny);
   min-width: 15px;
   height: 14px;
   padding: 0 4px;
   margin-left: 0; /* the 4px .ds-btn-text gap spaces it */
 }
 
-#ds-root[data-mobile] #ds-pane-browse .ds-subtabs-left {
-  padding-right: 0;
-  mask-image: none;
-  -webkit-mask-image: none;
-}
-
-#ds-root[data-mobile] #ds-pane-browse .ds-subtab {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 0 4px;
-}
 #ds-root[data-mobile] .ds-subtabs-right {
   display: flex;
   justify-content: space-between;
@@ -406,9 +396,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-height: 24px;
+  max-height: var(--ds-m-target);
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--font-sm);
   flex-shrink: 0;
 }
 
@@ -418,13 +408,13 @@
 
 #ds-root[data-mobile] #ds-browse-check-updates-btn {
   padding: 0 !important;
-  width: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
-  font-size: 11px;
+  width: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
+  font-size: var(--font-sm);
   white-space: nowrap;
   flex-shrink: 0;
   display: inline-flex;
@@ -456,48 +446,48 @@
 }
 #ds-root[data-mobile] .ds-pager-input {
   width: 44px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
-  font-size: 11px !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
+  font-size: var(--font-sm) !important;
   padding: 1px 2px !important;
   text-align: center;
   box-sizing: border-box;
 }
 
 #ds-root[data-mobile] .ds-pager-label {
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   white-space: nowrap;
 }
 
 #ds-root[data-mobile] .ds-pager-widget .ds-btn-icon {
-  width: 24px !important;
-  height: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1;
   padding: 0 !important;
 }
 
 #ds-root[data-mobile] .ds-pager-widget .ds-pager-go-btn {
-  width: 24px !important;
-  height: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
 }
 
 #ds-root[data-mobile] .tag-pill {
-  font-size: 11px;
+  font-size: var(--font-sm);
   padding: 1px 6px;
   border-radius: 2px;
 }
@@ -565,7 +555,7 @@
 
 #ds-root[data-mobile] .ds-series-desc {
   margin: 6px 0;
-  font-size: 12px;
+  font-size: var(--font-md);
   line-height: 1.45;
 }
 
@@ -602,9 +592,9 @@
 }
 
 .ds-series-mobile-actions .win-button {
-  height: 32px;
-  min-height: 32px;
-  font-size: 11px;
+  height: var(--ds-m-row-action);
+  min-height: var(--ds-m-row-action);
+  font-size: var(--font-sm);
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -619,14 +609,14 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: var(--ds-m-row-action);
 }
 
 .ds-series-mobile-actions .ds-btn-icon {
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  max-width: 32px !important;
+  width: var(--ds-m-row-action) !important;
+  height: var(--ds-m-row-action) !important;
+  min-width: var(--ds-m-row-action) !important;
+  max-width: var(--ds-m-row-action) !important;
   aspect-ratio: 1 / 1;
   padding: 0;
 }
@@ -649,7 +639,7 @@
 #ds-root[data-mobile] #ds-banner,
 #ds-banner.ds-banner--mobile,
 body:has(#ds-root[data-mobile]) #ds-banner {
-  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--ds-m-banner-bottom) + env(safe-area-inset-bottom, 0px));
   max-width: calc(100vw - 24px);
 }
 /* Reader HUD & Overlay on mobile */
@@ -664,10 +654,10 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   left: 0 !important;
   right: 0 !important;
   z-index: var(--z-reader-nav) !important;
-  height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  min-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  max-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 4px calc(8px + env(safe-area-inset-left, 0px)) !important;
+  height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  min-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  max-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  padding: var(--ds-m-bar-pad) !important;
   box-sizing: border-box !important;
   background: var(--ds-reader-bg, var(--sys-window-bg, #f5f5f5)) !important;
   border-bottom: 1px solid var(--sys-border-light, #ccc) !important;
@@ -680,10 +670,10 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   left: 0 !important;
   right: 0 !important;
   z-index: var(--z-reader-nav) !important;
-  height: calc(44px + env(safe-area-inset-bottom, 0px)) !important;
-  min-height: calc(44px + env(safe-area-inset-bottom, 0px)) !important;
-  max-height: calc(44px + env(safe-area-inset-bottom, 0px)) !important;
-  padding: 6px calc(8px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)) !important;
+  height: calc(var(--ds-m-reader-nav-h) + env(safe-area-inset-bottom, 0px)) !important;
+  min-height: calc(var(--ds-m-reader-nav-h) + env(safe-area-inset-bottom, 0px)) !important;
+  max-height: calc(var(--ds-m-reader-nav-h) + env(safe-area-inset-bottom, 0px)) !important;
+  padding: var(--ds-m-reader-nav-pad) !important;
   box-sizing: border-box !important;
   background: var(--ds-reader-bg, var(--sys-window-bg, #f5f5f5)) !important;
   border-top: 1px solid var(--sys-border-light, #ccc) !important;
@@ -711,18 +701,18 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   display: flex !important;
   align-items: center !important;
   width: 100% !important;
-  height: 24px !important;
+  height: var(--ds-m-target) !important;
   gap: 6px !important;
   box-sizing: border-box !important;
 }
 
 .ds-mobile-nav-btn {
-  width: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
+  width: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   display: inline-flex !important;
@@ -730,13 +720,13 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   justify-content: center !important;
   flex-shrink: 0 !important;
   border-radius: 3px !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
 }
 
 .ds-mobile-scrubber-wrap {
   flex: 1 1 auto !important;
   min-width: 0 !important;
-  height: 24px !important;
+  height: var(--ds-m-target) !important;
   display: flex !important;
   align-items: center !important;
   gap: 8px !important;
@@ -744,10 +734,10 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 .ds-mobile-scrubber-text {
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   font-weight: 600 !important;
   font-variant-numeric: tabular-nums !important;
-  line-height: 24px !important;
+  line-height: var(--ds-m-target) !important;
   white-space: nowrap !important;
   flex-shrink: 0 !important;
   min-width: 16px !important;
@@ -770,7 +760,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   appearance: none !important;
   flex: 1 1 auto !important;
   min-width: 60px !important;
-  height: 24px !important;
+  height: var(--ds-m-target) !important;
   background: transparent !important;
   margin: 0 !important;
   padding: 0 !important;
@@ -820,23 +810,23 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 #ds-root[data-mobile] .ds-reader-nav-top .ds-btn-icon {
-  width: 24px !important;
-  height: 24px !important;
-  min-width: 24px !important;
-  max-width: 24px !important;
-  min-height: 24px !important;
-  max-height: 24px !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
+  min-width: var(--ds-m-target) !important;
+  max-width: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  max-height: var(--ds-m-target) !important;
   aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  font-size: 13px !important;
+  font-size: var(--font-lg) !important;
 }
 
 /* Collapsed GroupBox Header on Mobile (MOB-08) */
 #ds-root[data-mobile] .group-box.collapsed {
-  min-height: 28px !important;
+  min-height: var(--ds-m-chip-min) !important;
   padding: 0 !important;
   margin-top: 8px !important;
   margin-bottom: 8px !important;
@@ -880,7 +870,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   left: 6px !important;
   background: rgba(0, 0, 0, 0.72) !important;
   color: #ffffff !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   font-weight: 600 !important;
   padding: 3px 8px !important;
   border-radius: 3px !important;
@@ -941,11 +931,11 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 .ds-reader-sheet-header .ds-modal-close {
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  min-height: 32px !important;
-  font-size: 14px !important;
+  width: var(--ds-m-row-action) !important;
+  height: var(--ds-m-row-action) !important;
+  min-width: var(--ds-m-row-action) !important;
+  min-height: var(--ds-m-row-action) !important;
+  font-size: var(--ds-m-icon) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -977,8 +967,8 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 .ds-reader-sheet-window .ds-segmented-switch {
   width: 100%;
   display: flex;
-  height: 24px !important;
-  min-height: 24px !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
   box-sizing: border-box;
 }
 
@@ -987,7 +977,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   min-width: 0;
   height: 100% !important;
   min-height: 100% !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   padding: 0 6px !important;
   display: inline-flex !important;
   align-items: center !important;
@@ -1007,7 +997,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   display: inline-flex;
   align-items: center;
   line-height: 1;
-  font-size: 13px;
+  font-size: var(--font-lg);
 }
 
 .ds-reader-sheet-footer {
@@ -1095,10 +1085,10 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 [data-mobile] #ds-settings-modal-backdrop .ds-modal-header {
-  height: 32px !important;
-  min-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  max-height: calc(32px + env(safe-area-inset-top, 0px)) !important;
-  padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 4px calc(8px + env(safe-area-inset-left, 0px)) !important;
+  height: var(--ds-m-row-action) !important;
+  min-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  max-height: calc(var(--ds-m-bar-h) + env(safe-area-inset-top, 0px)) !important;
+  padding: var(--ds-m-bar-pad) !important;
   margin: 0 !important;
   background: var(--sys-control-bg, #ececec) !important;
   border-bottom: 1px solid var(--sys-border-dark, #b0b0b0) !important;
@@ -1110,7 +1100,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 [data-mobile] #ds-settings-modal-backdrop .ds-modal-title {
-  font-size: 13px !important;
+  font-size: var(--font-lg) !important;
   font-weight: 600 !important;
   color: var(--sys-window-text, #000) !important;
   display: flex !important;
@@ -1118,11 +1108,11 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   gap: 4px !important;
 }
 [data-mobile] #ds-settings-modal-backdrop .ds-modal-close {
-  min-width: 24px !important;
-  width: 24px !important;
-  height: 24px !important;
+  min-width: var(--ds-m-target) !important;
+  width: var(--ds-m-target) !important;
+  height: var(--ds-m-target) !important;
   padding: 0 !important;
-  font-size: 12px !important;
+  font-size: var(--font-md) !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -1144,7 +1134,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 [data-mobile] #ds-settings-modal-backdrop .ds-modal-footer {
-  padding: 6px max(14px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px)) !important;
+  padding: 6px max(var(--ds-m-gutter), env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(var(--ds-m-gutter), env(safe-area-inset-left, 0px)) !important;
   background: var(--sys-control-bg, #ececec) !important;
   border-top: 1px solid var(--sys-border-dark, #b0b0b0) !important;
   display: flex !important;
@@ -1156,9 +1146,9 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 
 [data-mobile] #ds-settings-modal-backdrop #ds-settings-done-btn {
   min-width: 80px !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  font-size: 12px !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
+  font-size: var(--font-md) !important;
   font-weight: 600 !important;
 }
 [data-mobile] .ds-settings-layout {
@@ -1203,7 +1193,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 }
 
 [data-mobile] .ds-hotkey-scroll {
-  padding: 0 max(14px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px)) !important;
+  padding: 0 max(var(--ds-m-gutter), env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(var(--ds-m-gutter), env(safe-area-inset-left, 0px)) !important;
   -webkit-overflow-scrolling: touch !important;
   overscroll-behavior-y: contain !important;
 }
@@ -1216,7 +1206,7 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   overflow-y: scroll !important;
   -webkit-overflow-scrolling: touch !important;
   overscroll-behavior-y: contain !important;
-  padding: 10px max(14px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px)) !important;
+  padding: 10px max(var(--ds-m-gutter), env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(var(--ds-m-gutter), env(safe-area-inset-left, 0px)) !important;
   box-sizing: border-box !important;
 }
 
@@ -1315,8 +1305,8 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   min-width: 155px !important;
   justify-content: flex-start !important;
   padding: 0 8px !important;
-  height: 24px !important;
-  min-height: 24px !important;
+  height: var(--ds-m-target) !important;
+  min-height: var(--ds-m-target) !important;
   box-sizing: border-box !important;
 }
 
@@ -1361,8 +1351,8 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 #ds-root[data-mobile] .ds-cache-actions .win-button {
   width: 100% !important;
   justify-content: center !important;
-  height: 26px !important;
-  min-height: 26px !important;
+  height: var(--ds-m-cache-btn) !important;
+  min-height: var(--ds-m-cache-btn) !important;
   box-sizing: border-box !important;
   padding: 0 8px !important;
   min-width: 0 !important;
@@ -1419,14 +1409,14 @@ body:has(#ds-root[data-mobile]) #ds-banner {
 #ds-root[data-mobile] #ds-downloaded-toolbar-right {
   width: 100% !important;
   justify-content: flex-end !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
   margin-top: -2px !important;
 }
 
 #ds-root[data-mobile] .ds-downloaded-legend {
   gap: 8px !important;
   padding: 3px 6px !important;
-  font-size: 11px !important;
+  font-size: var(--font-sm) !important;
 }
 
 /* Unify Downloaded tab chapter list rows to desktop sizing */
@@ -1435,5 +1425,57 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   padding: 5px 8px !important;
   gap: 0 !important;
   font-size: var(--font-md) !important;
+}
+
+/* ── "Mobile" layout polish (Apple HIG: 44pt targets, 16pt+ input text, readable type).
+ * Mobile dense keeps the older sizes, so these stay off there. ── */
+/* Text fields at 16px or more stop mobile browsers zooming the page when they take focus. */
+:root[data-layout="mobile"] :is(.input-field, input[type="text"], input[type="search"], input[type="number"], input[type="url"], textarea, select) {
+  font-size: 16px;
+}
+/* Sliders: keep the WinForms track, give the thumb a full 44pt row to land on. */
+:root[data-layout="mobile"] .ds-filter-slider {
+  min-height: var(--ds-m-target);
+  font-size: var(--font-md);
+}
+:root[data-layout="mobile"] .ds-filter-slider input[type="range"] {
+  height: var(--ds-m-target);
+}
+/* Settings rows never shrink in a scrolling column: a fixed min-height would otherwise let flex
+ * squeeze a stacked row (label over control) down to 44pt and overlap the next one. */
+:root[data-layout="mobile"] .ds-settings-row {
+  flex-shrink: 0;
+}
+/* Accent colour wells: 32pt squares with an 8pt gap make a 40pt+ hit area each. */
+:root[data-layout="mobile"] .ds-winforms-palette {
+  grid-template-columns: repeat(6, 32px);
+  gap: 8px;
+}
+:root[data-layout="mobile"] .ds-winforms-color-cell {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+}
+/* Reader navigation bar title: headline and caption sizes. */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-reader-nav-top .ds-text-13-600 {
+  font-size: var(--font-lg);
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-reader-nav-top .ds-text-11-inline {
+  font-size: var(--font-xs);
+}
+
+/* Mobile dense keeps the browse sub-tabs sharing the row's width, as before; the "Mobile" layout
+ * lets them scroll sideways so each keeps a 44pt target. */
+:root[data-layout="mobile-dense"] #ds-root[data-mobile] #ds-pane-browse .ds-subtabs-left {
+  padding-right: 0;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+:root[data-layout="mobile-dense"] #ds-root[data-mobile] #ds-pane-browse .ds-subtab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
 }
 }
