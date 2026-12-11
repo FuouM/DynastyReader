@@ -21,7 +21,6 @@ import { route, routeTitle, navigate, isPersistentView, canGoBack, goBack } from
 import { setTitle } from "./stores/topbar";
 import { uiScale } from "./stores/ui-scale";
 import { isMobile } from "./stores/platform";
-import { sw } from "./stores/theme";
 import { Topbar } from "./components/Topbar";
 import { BottomNav } from "./components/BottomNav";
 import { GlobalShortcuts } from "./hotkeys/GlobalShortcuts";
@@ -83,8 +82,7 @@ export function App() {
           document.documentElement.removeAttribute("data-mobile");
           document.body.removeAttribute("data-mobile");
         }
-    }
-    sw.setDensity(mobile ? "touch" : "comfortable");
+      }
     },
   );
   createEffect(

@@ -40,9 +40,9 @@
 }
 .ds-item-actions .win-button,
 .ds-item-actions .ds-btn-compact {
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   font-size: var(--font-sm);
   padding: 0 8px;
   display: inline-flex;
@@ -53,10 +53,10 @@
   line-height: normal;
 }
 .ds-item-actions .ds-btn-icon {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  max-width: 24px;
+  width: var(--sw-icon-btn);
+  height: var(--sw-icon-btn);
+  min-width: var(--sw-icon-btn);
+  max-width: var(--sw-icon-btn);
   aspect-ratio: 1 / 1;
   padding: 0;
   font-size: 11.5px;
@@ -324,9 +324,9 @@
 .win-button.ds-status-refresh-btn {
   font-size: var(--font-sm);
   padding: 0 8px;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -344,9 +344,9 @@
 .win-button.ds-scroll-top-btn {
   font-size: var(--font-sm);
   padding: 0 6px;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -392,9 +392,9 @@
   width: 76px;
   min-width: 76px;
   max-width: 76px;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   justify-content: center;
   flex-shrink: 0;
   box-sizing: border-box;

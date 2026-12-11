@@ -129,18 +129,18 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   flex-shrink: 0;
   box-sizing: border-box;
 }
 .ds-reader-nav-row.nav-main {
   justify-content: space-between;
   width: 100%;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   flex-shrink: 0;
 }
 .ds-reader-nav-row.nav-controls {
@@ -210,10 +210,10 @@
 }
 .ds-nav-btn-jump,
 .ds-nav-btn-page {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  max-width: 24px;
+  width: var(--sw-icon-btn);
+  height: var(--sw-icon-btn);
+  min-width: var(--sw-icon-btn);
+  max-width: var(--sw-icon-btn);
   aspect-ratio: 1 / 1;
   padding: 0 !important;
   display: inline-flex;
@@ -231,8 +231,8 @@
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
-  height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   gap: 2px;
   padding: 0 6px;
   box-sizing: border-box;

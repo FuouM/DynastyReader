@@ -5,7 +5,7 @@ import { route, navigate, switchProvider, closeSessionMangaTab, isInMangaView, s
 import { title, banner, bannerAction, dismissBanner, actions } from "../stores/topbar";
 import { activeDownloadCount, downloadSpeedBps } from "../stores/download";
 import { formatSpeed, decodeEntities } from "../utils/formatting";
-import { isMobile, isOnline } from "../stores/platform";
+import { isMobile, isOnline, setUiMode } from "../stores/platform";
 import { activeProvider, type ContentProvider } from "../stores/provider";
 import { uiScale } from "../stores/ui-scale";
 import { t } from "../i18n";
@@ -138,6 +138,17 @@ export function Topbar() {
                   icon={<RefreshIcon />}
                   title={t("topbar.refreshPageTooltip")}
                   onClick={() => window.location.reload()}
+                />
+              </Show>
+              {/* Quick switch to the touch layout; on mobile it lives at the top of Settings > Display. */}
+              <Show when={!isMobile()}>
+                <Button
+                  class="ds-btn-icon"
+                  id="ds-layout-toggle-btn"
+                  icon={<Icon name="phone" />}
+                  title={t("topbar.mobileLayoutTooltip")}
+                  aria-label={t("topbar.mobileLayoutTooltip")}
+                  onClick={() => setUiMode("mobile")}
                 />
               </Show>
               <Button

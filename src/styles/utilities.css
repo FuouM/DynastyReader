@@ -33,12 +33,12 @@
 }
 /* 2-tier icon-only square button system */
 .ds-btn-icon {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  max-width: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  width: var(--sw-icon-btn);
+  height: var(--sw-icon-btn);
+  min-width: var(--sw-icon-btn);
+  max-width: var(--sw-icon-btn);
+  min-height: var(--sw-icon-btn);
+  max-height: var(--sw-icon-btn);
   aspect-ratio: 1 / 1;
   padding: 0 !important;
   display: inline-flex !important;
@@ -90,7 +90,7 @@
   font-size: var(--font-sm);
 }
 .ds-select {
-  height: 24px;
+  height: var(--sw-control-h);
   font-size: var(--font-sm);
   cursor: pointer;
 }
@@ -235,9 +235,9 @@
 }
 .ds-pager-input {
   width: 44px;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   box-sizing: border-box;
   text-align: center;
   font-size: var(--font-sm);
@@ -559,9 +559,9 @@
 .ds-modal-footer-actions .win-button,
 .ds-modal-footer-end .win-button {
   min-width: 75px;
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -578,9 +578,9 @@
 }
 
 .ds-bulk-actions-bar .win-button {
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -698,7 +698,7 @@
   color: var(--sys-text-muted);
 }
 .ds-source-select {
-  height: 24px;
+  height: var(--sw-control-h);
   width: 96px;
   min-width: 84px;
   flex-shrink: 0;
@@ -793,9 +793,9 @@
   flex-wrap: wrap;
 }
 .ds-pager-widget .ds-pager-go-btn {
-  height: 24px;
-  min-height: 24px;
-  max-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
+  max-height: var(--sw-control-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;

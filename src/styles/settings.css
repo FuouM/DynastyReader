@@ -24,9 +24,9 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 32px;
-  min-height: 32px;
-  max-height: 32px;
+  height: var(--sw-header-h);
+  min-height: var(--sw-header-h);
+  max-height: var(--sw-header-h);
   padding: 4px 8px;
   border-bottom: 1px solid var(--sys-border-light, #eaeaea);
   box-sizing: border-box;
@@ -148,14 +148,32 @@
   justify-content: center !important;
   padding: 0 6px !important;
 }
+/* Interface Layout: the four choices do not fit one 44pt row at phone width in the "Mobile"
+ * layout, so they go two by two there. Here, not in mobile.css, to outrank the !important above. */
+:root[data-layout="mobile"] #ds-settings-uimode-switch {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: auto;
+  min-height: 0;
+}
+:root[data-layout="mobile"] #ds-settings-uimode-switch .ds-segmented-btn {
+  height: var(--sw-control-h);
+  border-left: 1px solid var(--sys-border-dark);
+}
+:root[data-layout="mobile"] #ds-settings-uimode-switch .ds-segmented-btn:nth-child(odd) {
+  border-left: none;
+}
+:root[data-layout="mobile"] #ds-settings-uimode-switch .ds-segmented-btn:nth-child(n + 3) {
+  border-top: 1px solid var(--sys-border-dark);
+}
 .ds-settings-row-desc {
   font-size: var(--font-sm);
   color: var(--sys-text-muted, #666);
   margin-top: 1px;
 }
 .ds-settings-row-control .ds-segmented-switch {
-  height: 24px;
-  min-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
   box-sizing: border-box;
 }
 .ds-settings-row-control .ds-segmented-switch .ds-segmented-btn {
@@ -537,8 +555,8 @@
   width: 155px;
   min-width: 155px;
   padding: 0 8px;
-  height: 24px;
-  min-height: 24px;
+  height: var(--sw-control-h);
+  min-height: var(--sw-control-h);
   box-sizing: border-box;
 }
 .ds-settings-about-header {
