@@ -1,7 +1,7 @@
 import { render } from "@solidjs/web";
 import { restoreStateCurrent, saveWindowState, StateFlags } from "@tauri-apps/plugin-window-state";
 import { attachConsole } from "@tauri-apps/plugin-log";
-import { initAeroAccent } from "./stores/aero-accent";
+import "./stores/theme";
 import { showBanner } from "./stores/topbar";
 import { setDbReady, navigate } from "./stores/router";
 import { initGlobalDownloadListener } from "./stores/download";
@@ -12,8 +12,7 @@ import { log } from "./utils/log";
 import { App } from "./App";
 
 // SoulWindow's boot script (vite.config.ts) already painted the saved theme and accent;
-// importing ./stores/theme hands control to the live controller. Aero tints follow it.
-initAeroAccent();
+// importing ./stores/theme hands control to the live controller (it also sets the Aero tints).
 if (typeof window !== "undefined") {
   window.__NAVIGATE__ = navigate;
 }
@@ -34,12 +33,12 @@ if (typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAUR
 }
 
 import "soulwindow/css";
+import "soulwindow/css/themes/aero.css";
 // DynastyReader-only tokens and theme add-ons, on top of SoulWindow's.
 import "./styles/tokens.css";
 import "./styles/themes/dark.css";
 import "./styles/themes/high-contrast.css";
-import "./styles/themes/windows7.css";
-import "./styles/themes/windows7-aero.css";
+import "./styles/themes/aero.css";
 import "./styles/index.css";
 import "./styles/settings.css";
 import "./styles/library.css";

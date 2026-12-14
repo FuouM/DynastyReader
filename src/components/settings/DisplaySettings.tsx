@@ -163,7 +163,7 @@ export function DisplaySettings() {
                 <Button
                   id="ds-settings-theme-more-select"
                   class="ds-select--w115"
-                  icon={theme() === "windows7" ? <Icon name="windows" /> : <Icon name="palette" />}
+                  icon={theme() === "aero" ? <Icon name="windows" /> : <Icon name="palette" />}
                   text={CORE_THEMES.includes(theme()) ? t("settings.display.moreThemes") : THEME_REGISTRY[theme()].label}
                   title={t("settings.display.moreThemesTooltip")}
                   onClick={() => setMoreOpen(!moreOpen())}
@@ -177,7 +177,7 @@ export function DisplaySettings() {
                     <For each={EXTRA_THEMES}>
                       {(value) => {
                         const cfg = THEME_REGISTRY[value];
-                        const isWin7 = value === "windows7";
+                        const isAero = value === "aero";
                         const isActive = theme() === value;
                         return (
                           <button
@@ -189,7 +189,7 @@ export function DisplaySettings() {
                               setMoreOpen(false);
                             }}
                           >
-                            <Icon name={isWin7 ? "windows" : "palette"} />
+                            <Icon name={isAero ? "windows" : "palette"} />
                             <span>{cfg.label}</span>
                           </button>
                         );

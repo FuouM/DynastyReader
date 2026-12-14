@@ -1,0 +1,543 @@
+/*
+ * aero.css — DynastyReader's own chrome in SoulWindow's Aero theme.
+ *
+ * SoulWindow's soulwindow/css/themes/aero.css styles every SoulWindow component (buttons, inputs,
+ * group boxes, dialogs, switches, progress bars, tags, list rows) and sets the --sw-aero-* tints from
+ * the accent. This file only covers what SoulWindow does not own:
+ *   1. DynastyReader's own parts: top bar, settings window, reader, chapter seats, library and
+ *      download lists, popup cards.
+ *   2. A bridge for the SoulWindow components that index.css and utilities.css still restyle
+ *      outside any layer (segmented switch, switch, sub-tabs, list rows, dialog window, progress,
+ *      danger buttons). Unlayered CSS beats SoulWindow's layers, so these point back at
+ *      SoulWindow's skin tokens. Once those copies in index.css go, this part can go too.
+ *   3. The selected state of DynastyReader's own tabs and nav items (unlayered, like before).
+ */
+/* DynastyReader's reader tokens in Aero (SoulWindow's aero.css sets every --sys-*, --ds-* and --tag-* colour). */
+@layer themes {
+  :root[data-theme="aero"] {
+    --sys-reader-viewport-bg: var(--sw-aero-wall-1);
+    --ds-reader-bg: #ffffff;
+    --ds-reader-viewport-bg: var(--sw-aero-wall-1);
+    --ds-reader-nav-border: var(--sw-aero-box-border);
+    --ds-reader-divider: rgba(22, 32, 48, 0.08);
+  }
+}
+
+@layer app.components {
+  :root[data-theme="aero"] body {
+    text-rendering: optimizeLegibility;
+  }
+
+  [data-theme="aero"] #ds-root {
+    background: transparent;
+  }
+
+  /* ── Title bar — Aero glass ── */
+  [data-theme="aero"] #ds-topbar {
+    background: var(--sw-aero-glass) !important;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.58);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.28);
+    backdrop-filter: var(--sw-glass-blur);
+    -webkit-backdrop-filter: var(--sw-glass-blur);
+  }
+  [data-theme="aero"] #ds-topbar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--sw-aero-stripe);
+    opacity: 0.28;
+    mix-blend-mode: soft-light;
+  }
+  [data-theme="aero"] #ds-title {
+    color: var(--sw-aero-glass-text);
+    text-shadow: var(--sw-aero-glass-text-shadow);
+    font-weight: 600;
+    letter-spacing: 0.1px;
+  }
+
+  /* ── Popup cards & context menus ── */
+  [data-theme="aero"] .ds-popup-card {
+    background: #f0f0f0;
+    border: 1px solid #8e8f8f;
+    box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+    border-radius: 3px;
+  }
+
+  /* ── Settings window ── */
+  [data-theme="aero"] .ds-settings-layout {
+    background: #ffffff;
+    padding: 10px 12px;
+    box-sizing: border-box;
+  }
+  [data-theme="aero"] .ds-settings-sidebar {
+    background: var(--sw-aero-panel);
+    border: 1px solid var(--sw-aero-box-border);
+    border-radius: 4px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.95);
+    padding: 6px 4px;
+  }
+  [data-theme="aero"] .ds-settings-nav-item {
+    color: var(--sw-aero-badge-text);
+    border: 1px solid transparent;
+    border-radius: 3px;
+  }
+  [data-theme="aero"] .ds-settings-nav-item:hover,
+  [data-theme="aero"] .ds-history-item:hover {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, var(--sys-button-hover) 90%, rgba(255, 255, 255, 0.8) 100%) !important;
+    border: 1px solid var(--sw-aero-hover-border) !important;
+    border-radius: 3px !important;
+    color: var(--sw-aero-pressed-text) !important;
+  }
+  [data-theme="aero"] .ds-settings-row-label {
+    color: #162030;
+    font-weight: 500;
+  }
+  [data-theme="aero"] .ds-settings-row-desc {
+    color: #4a6382;
+  }
+  [data-theme="aero"] .ds-winforms-palette {
+    background: var(--sw-aero-panel) !important;
+    border: 1px solid var(--sw-aero-box-border) !important;
+    box-shadow: inset 1px 1px 2px rgba(16, 42, 74, 0.12) !important;
+  }
+  [data-theme="aero"] .ds-winforms-color-cell {
+    border: 1px solid rgba(0, 0, 0, 0.45);
+    box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.6), inset -1px -1px 0 rgba(0, 0, 0, 0.25);
+  }
+  [data-theme="aero"] .ds-winforms-color-cell:hover {
+    border-color: var(--sys-border-focus);
+    box-shadow: inset 0 0 0 1px #ffffff, inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+  }
+  [data-theme="aero"] .ds-winforms-color-cell.is-active {
+    border-color: var(--sys-window-text);
+    box-shadow: inset 0 0 0 1px #ffffff, inset 0 0 0 2px var(--sys-border-focus) !important;
+  }
+  [data-theme="aero"] .ds-prefetch-val {
+    color: var(--sw-aero-dark);
+    font-weight: 600;
+  }
+  [data-theme="aero"] .ds-settings-subpage {
+    background: #ffffff;
+  }
+  [data-theme="aero"] .ds-settings-subpage-header {
+    background: var(--sw-aero-panel);
+    border-bottom: 1px solid var(--sw-aero-box-border);
+    box-shadow: 0 1px 0 #ffffff;
+    padding: 8px 12px;
+  }
+  [data-theme="aero"] .ds-db-details {
+    color: #3f536e;
+  }
+  [data-theme="aero"] .ds-db-details strong {
+    color: #162030;
+  }
+
+  /* ── Chapter and history rows: same card as SoulWindow's list rows ── */
+  [data-theme="aero"] .ds-chapter-row,
+  [data-theme="aero"] .ds-history-item,
+  [data-theme="aero"] .ds-settings-nav-item {
+    transition: none !important;
+  }
+  [data-theme="aero"] .ds-chapter-row,
+  [data-theme="aero"] .ds-history-item {
+    background: var(--sw-item-bg);
+    border: 1px solid var(--sw-item-border);
+    border-radius: var(--sw-item-radius);
+  }
+  [data-theme="aero"] .ds-chapter-row:hover {
+    background: var(--sw-item-hover-bg);
+    border-color: var(--sw-item-hover-border);
+  }
+
+  /* ── All Chapters Read banner ── */
+  [data-theme="aero"] .ds-series-completed-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    font-style: normal !important;
+    padding: 4px 10px !important;
+    border-radius: 3px !important;
+    border: 1px solid #7ec295 !important;
+    background: linear-gradient(180deg, #f2fbf5 0%, #e1f7e9 45%, #c8f0d5 100%) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+    color: #146c36 !important;
+  }
+
+  /* ── Reader progress pill & track ── */
+  [data-theme="aero"] .ds-reader-progress-pill {
+    background: var(--sw-aero-panel);
+    border: 1px solid var(--sw-aero-box-border);
+    border-radius: 2px;
+    color: var(--sw-aero-badge-text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  }
+  [data-theme="aero"] .ds-reader-progress-pill:not(.ds-reader-progress-pill--editing):hover {
+    background: linear-gradient(180deg, #ffffff 0%, var(--sw-aero-hover-1) 100%);
+    border-color: var(--sw-aero-badge-border);
+    box-shadow: inset 0 0 1px #fff, 0 0 3px rgba(60, 140, 230, 0.3);
+  }
+  [data-theme="aero"] .ds-reader-progress-pill.ds-reader-progress-pill--editing {
+    background: #ffffff;
+    border: 1px solid var(--sys-border-focus);
+    box-shadow: 0 0 3px rgba(51, 153, 255, 0.5);
+  }
+  [data-theme="aero"] .ds-prog-jump-input {
+    background: #ffffff;
+    color: var(--sw-aero-badge-text);
+    border: 1px solid var(--sw-aero-badge-border);
+  }
+  [data-theme="aero"] .ds-prog-jump-btn {
+    background: linear-gradient(180deg, var(--sw-aero-light) 0%, var(--sw-aero-mid) 100%);
+    border: 1px solid var(--sw-aero-border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+  [data-theme="aero"] .ds-prog-jump-btn:hover {
+    background: linear-gradient(180deg, var(--sw-aero-light) 0%, var(--sw-aero-mid) 100%);
+    border-color: var(--sw-aero-border);
+  }
+  [data-theme="aero"] .ds-reader-progress-track {
+    background: var(--sw-aero-box-border);
+    border-radius: 1px;
+    height: 2px;
+    border: none;
+    box-shadow: none;
+  }
+  [data-theme="aero"] .ds-reader-progress-fill {
+    background: linear-gradient(90deg, var(--sw-aero-dark), var(--sys-link)) !important;
+    border-radius: 1px;
+    box-shadow: none;
+  }
+  [data-theme="aero"] .ds-slot-pulse-bar {
+    background: linear-gradient(90deg, var(--sw-aero-dark), var(--sys-link));
+  }
+
+  /* ── Reader surface ── */
+  [data-theme="aero"] #ds-reader-viewport {
+    background: var(--ds-reader-viewport-bg);
+  }
+  [data-theme="aero"] #ds-reader-viewport.horizontal #ds-reader-strip > .ds-slot .ds-page-img,
+  [data-theme="aero"] .ds-page-img {
+    box-shadow: 0 4px 16px rgba(16, 42, 74, 0.24), 0 1px 3px rgba(16, 42, 74, 0.18);
+  }
+  [data-theme="aero"] .ds-reader-nav {
+    background: var(--sw-aero-panel) !important;
+    border-color: var(--sw-aero-box-border) !important;
+    box-shadow: inset 0 1px 0 #ffffff;
+  }
+  [data-theme="aero"] .ds-reader-sheet-window {
+    background: var(--sw-aero-panel) !important;
+    border-top: 1px solid var(--sw-aero-box-border) !important;
+    box-shadow: 0 -4px 20px rgba(16, 42, 74, 0.25), inset 0 1px 0 #ffffff !important;
+    color: var(--sys-window-text) !important;
+  }
+  [data-theme="aero"] .ds-reader-sheet-header {
+    border-bottom: 1px solid var(--sw-aero-box-border) !important;
+    box-shadow: 0 1px 0 #ffffff !important;
+  }
+  [data-theme="aero"] .ds-reader-sheet-header .ds-modal-title,
+  [data-theme="aero"] .ds-reader-sheet-header .ds-modal-title span,
+  [data-theme="aero"] .ds-reader-sheet-header .ds-modal-title .bi {
+    color: var(--sw-aero-badge-text) !important;
+    text-shadow: none !important;
+    font-weight: 600;
+  }
+  [data-theme="aero"] #ds-banner {
+    background: linear-gradient(180deg, #fffbe6 0%, #fef3c7 100%);
+    border: 1px solid #e8c86a;
+    color: #5a3e00;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  }
+
+  /* ── Bottom nav — taskbar glass (SoulWindow's bottom nav uses the same tokens) ── */
+  [data-theme="aero"] #ds-bottom-nav {
+    background: var(--sw-bottom-nav-bg);
+    border-top: 1px solid var(--sw-bottom-nav-border);
+    box-shadow: var(--sw-bottom-nav-shadow);
+    backdrop-filter: var(--sw-glass-blur);
+    -webkit-backdrop-filter: var(--sw-glass-blur);
+  }
+
+  /* ── Chapter seats & legend ── */
+  [data-theme="aero"] .ds-chapter-seat--downloaded {
+    background: linear-gradient(180deg, var(--sw-aero-hover-1) 0%, var(--sw-aero-hover-2) 45%, var(--sw-aero-hover-3) 100%) !important;
+    border: 1px solid var(--sys-border-focus) !important;
+    color: var(--sw-aero-badge-text) !important;
+    box-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  [data-theme="aero"] .ds-chapter-seat--downloaded:hover {
+    background: linear-gradient(180deg, var(--sw-aero-hover-1) 0%, var(--sw-aero-hover-2) 42%, var(--sw-aero-hover-3) 44%, var(--sw-aero-hover-2) 58%, var(--sw-aero-hover-1) 100%) !important;
+    border-color: var(--sys-primary-border) !important;
+    color: var(--sw-aero-badge-text) !important;
+  }
+  [data-theme="aero"] .ds-chapter-seat--read {
+    background: linear-gradient(180deg, #f2f2f2 0%, #ebebeb 50%, #dddddd 51%, #cfcfcf 100%) !important;
+    border: 1px solid #8e8f8f !important;
+    color: #555555 !important;
+  }
+  [data-theme="aero"] .ds-chapter-seat--read:hover {
+    background: var(--sw-aero-button-hover) !important;
+    border-color: var(--sys-border-focus) !important;
+    color: var(--sw-aero-badge-text) !important;
+  }
+  [data-theme="aero"] .ds-legend-swatch.downloaded {
+    background: linear-gradient(180deg, var(--sw-aero-hover-1) 0%, var(--sw-aero-hover-2) 45%, var(--sw-aero-hover-3) 100%) !important;
+    border: 1px solid var(--sys-border-focus) !important;
+  }
+  [data-theme="aero"] .ds-legend-swatch.partial {
+    background: linear-gradient(180deg, var(--sw-aero-hover-1) 0%, var(--sw-aero-hover-2) 45%, var(--sw-aero-hover-3) 100%) !important;
+    border: 1px dashed var(--sys-border-focus) !important;
+  }
+  [data-theme="aero"] .ds-legend-swatch.read {
+    background: linear-gradient(180deg, #f2f2f2 0%, #ebebeb 50%, #dddddd 51%, #cfcfcf 100%) !important;
+    border: 1px solid #8e8f8f !important;
+  }
+  [data-theme="aero"] .ds-chapter-seat--bookmarked::before,
+  [data-theme="aero"] .ds-legend-swatch.bookmarked::before {
+    border-color: transparent #d97706 transparent transparent !important;
+  }
+
+  /* ── Downloaded chapter list & volume dividers ── */
+  [data-theme="aero"] .ds-downloaded-chapter-list {
+    border: 1px solid var(--sw-aero-box-border) !important;
+    border-radius: 3px !important;
+    box-shadow: inset 0 1px 2px rgba(16, 42, 74, 0.08);
+  }
+  [data-theme="aero"] .ds-downloaded-chapter-list .ds-chapter-row {
+    background: #ffffff !important;
+    border: none !important;
+    border-bottom: 1px solid var(--sw-aero-divider) !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+  [data-theme="aero"] .ds-downloaded-chapter-list .ds-chapter-row:hover {
+    background: var(--sw-item-hover-bg) !important;
+  }
+  [data-theme="aero"] .ds-downloaded-chapter-list .ds-chapter-badge {
+    color: #555555 !important;
+  }
+  [data-theme="aero"] .ds-vol-header {
+    color: var(--sw-aero-badge-text) !important;
+  }
+  [data-theme="aero"] .ds-vol-header::after,
+  [data-theme="aero"] .ds-downloaded-chapter-list .ds-vol-divider::after {
+    background: linear-gradient(90deg, var(--sw-aero-box-border) 0%, rgba(184, 205, 228, 0.2) 100%) !important;
+  }
+  [data-theme="aero"] .ds-seat-vol-divider {
+    width: 2px;
+    height: 18px;
+    background: linear-gradient(180deg, var(--sw-aero-light) 0%, var(--sw-aero-mid) 50%, var(--sw-aero-light) 100%) !important;
+    box-shadow: 1px 0 0 rgba(255, 255, 255, 0.7);
+    margin: 2px 5px;
+  }
+  [data-theme="aero"] .ds-downloaded-chapter-list .ds-vol-divider {
+    background: var(--sw-aero-panel) !important;
+    color: var(--sw-aero-badge-text) !important;
+    border-bottom: 1px solid var(--sw-aero-divider) !important;
+  }
+
+  /* ── Library master-detail ── */
+  [data-theme="aero"] .ds-library-nav-list {
+    background: #ffffff !important;
+    border: 1px solid var(--sw-aero-box-border) !important;
+    border-radius: 3px !important;
+    box-shadow: inset 0 1px 2px rgba(16, 42, 74, 0.08) !important;
+  }
+  [data-theme="aero"] .ds-library-nav-item:hover {
+    background: var(--sw-item-hover-bg) !important;
+    border-color: var(--sw-aero-box-border) !important;
+    color: #000000 !important;
+  }
+  [data-theme="aero"] .ds-library-nav-item .ds-nav-count,
+  [data-theme="aero"] .ds-subtab .ds-subtab-count {
+    background: var(--sw-count-bg) !important;
+    color: var(--sw-count-text) !important;
+  }
+  [data-theme="aero"] .ds-library-nav-item.active .ds-nav-count,
+  [data-theme="aero"] .ds-subtab.active .ds-subtab-count {
+    background: var(--sw-count-active-bg) !important;
+    color: var(--sw-count-active-text) !important;
+  }
+
+  /* ── Download manager queue ── */
+  [data-theme="aero"] .ds-download-series-item {
+    background: linear-gradient(180deg, #ffffff 0%, var(--sw-aero-box-2) 100%) !important;
+    border: 1px solid var(--sw-aero-box-border) !important;
+    border-radius: 3px !important;
+    box-shadow: inset 0 0 0 1px #ffffff, 0 1px 2px rgba(16, 42, 74, 0.04) !important;
+  }
+  [data-theme="aero"] .ds-download-series-item--done {
+    background: linear-gradient(180deg, #ffffff 0%, var(--sw-aero-box-1) 100%) !important;
+    border: 1px solid var(--sw-aero-box-border) !important;
+  }
+  [data-theme="aero"] .ds-download-series-item--active {
+    background: linear-gradient(180deg, #ffffff 0%, var(--sw-aero-hover-1) 100%) !important;
+    border: 1px solid var(--sys-border-focus) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8), 0 1px 3px rgba(16, 42, 74, 0.08) !important;
+  }
+  [data-theme="aero"] .ds-download-chapter-row {
+    background: #ffffff !important;
+    border-bottom: 1px solid var(--sw-aero-divider) !important;
+  }
+  [data-theme="aero"] .ds-download-chapters-drawer {
+    border: 1px solid var(--sw-aero-box-border) !important;
+    border-radius: 2px !important;
+  }
+  [data-theme="aero"] .ds-download-percent-badge {
+    color: var(--sw-aero-badge-text) !important;
+  }
+
+  /* ── 2. Bridge: SoulWindow components that DynastyReader's unlayered CSS restyles ── */
+  [data-theme="aero"] .ds-segmented-switch {
+    border: 1px solid var(--sw-button-border);
+    background: var(--sw-segmented-bg);
+    border-radius: var(--sw-segmented-radius);
+    box-shadow: var(--sw-segmented-shadow);
+    overflow: hidden;
+  }
+  [data-theme="aero"] .ds-segmented-btn,
+  [data-theme="aero"] .ds-subtab {
+    transition: none !important;
+  }
+  @media (hover: hover) {
+    [data-theme="aero"] .ds-segmented-btn:hover {
+      background: var(--sw-segmented-hover-bg) !important;
+    }
+    [data-theme="aero"] .ds-segmented-btn.active:hover {
+      background: var(--sw-tab-selected-bg) !important;
+    }
+  }
+  [data-theme="aero"] .ds-segmented-btn + .ds-segmented-btn {
+    border-left: 1px solid var(--sw-segmented-divider) !important;
+  }
+  [data-theme="aero"] .ds-subtab {
+    border-radius: var(--sw-button-radius);
+  }
+  [data-theme="aero"] .group-box-title--collapsible:hover {
+    border-color: var(--sw-groupbox-title-hover-border) !important;
+    box-shadow: var(--sw-groupbox-title-hover-shadow) !important;
+  }
+  [data-theme="aero"] .ds-item {
+    transition: var(--sw-item-transition) !important;
+    background: var(--sw-item-bg);
+    border: 1px solid var(--sw-item-border);
+    border-radius: var(--sw-item-radius);
+  }
+  [data-theme="aero"] .ds-item:hover {
+    background: var(--sw-item-hover-bg);
+    border-color: var(--sw-item-hover-border);
+  }
+  [data-theme="aero"] .ds-modal-backdrop {
+    background: var(--sw-backdrop);
+  }
+  [data-theme="aero"] .ds-modal-window {
+    background: var(--sw-modal-bg);
+    border: 1px solid var(--sw-modal-border);
+    border-radius: var(--sw-modal-radius);
+    box-shadow: var(--sw-modal-shadow);
+    overflow: hidden;
+  }
+  [data-theme="aero"] .ds-modal-header {
+    border-bottom: 1px solid var(--sw-modal-header-border) !important;
+  }
+  [data-theme="aero"] .ds-modal-close {
+    border-radius: var(--sw-button-radius);
+  }
+  [data-theme="aero"] .ds-switch-track {
+    border-radius: var(--sw-switch-track-radius);
+    border: 1px solid var(--sw-switch-track-border);
+    background: var(--sw-switch-track-bg);
+    box-shadow: var(--sw-switch-track-shadow);
+  }
+  [data-theme="aero"] .ds-switch.checked .ds-switch-track {
+    background: var(--sw-switch-on-bg) !important;
+    border-color: var(--sw-switch-on-border) !important;
+  }
+  [data-theme="aero"] .ds-switch-thumb {
+    border-radius: var(--sw-switch-thumb-radius);
+    background: var(--sw-switch-thumb-fill);
+    border: 1px solid var(--sys-switch-thumb-border);
+    box-shadow: var(--sw-switch-thumb-shadow);
+  }
+  [data-theme="aero"] .ds-progress-track {
+    border: 1px solid var(--sw-progress-track-border);
+    border-radius: 3px;
+    background: var(--sw-progress-track-bg);
+    box-shadow: var(--sw-progress-track-shadow);
+    overflow: hidden;
+  }
+  [data-theme="aero"] .ds-progress-fill {
+    background: var(--sw-progress-fill-bg) !important;
+    box-shadow: var(--sw-progress-fill-shadow);
+  }
+  /* utilities.css sets danger colours with !important; give the Aero gradient back */
+  [data-theme="aero"] .win-button:is(.ds-danger, .ds-btn-danger) {
+    background: var(--sw-danger-btn-bg) !important;
+    border-color: var(--sw-danger-btn-border) !important;
+    color: var(--sw-danger-btn-text) !important;
+    text-shadow: var(--sw-danger-btn-text-shadow);
+    font-weight: 600 !important;
+    box-shadow: var(--sw-danger-btn-shadow) !important;
+  }
+  [data-theme="aero"] .win-button:is(.ds-danger, .ds-btn-danger):hover {
+    background: var(--sw-danger-btn-hover-bg) !important;
+    border-color: var(--sw-danger-btn-hover-border) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75) !important;
+  }
+  [data-theme="aero"] .win-button:is(.ds-danger, .ds-btn-danger):active {
+    background: var(--sw-danger-btn-pressed-bg) !important;
+    border-color: var(--sw-danger-btn-pressed-border) !important;
+    box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.3) !important;
+  }
+}
+
+/* ── 3. Selected tabs and nav items — unlayered to beat index.css's own !important rules ── */
+[data-theme="aero"] .ds-segmented-btn.active,
+[data-theme="aero"] .ds-session-tab.active,
+[data-theme="aero"] .ds-subtab.active,
+[data-theme="aero"] .ds-settings-nav-item.active,
+[data-theme="aero"] .ds-library-nav-item.active,
+[data-theme="aero"] .ds-bn-tab.active {
+  background: var(--sw-tab-selected-bg) !important;
+  border-color: var(--sw-tab-selected-border) !important;
+  color: var(--sw-tab-selected-text) !important;
+  box-shadow: var(--sw-tab-selected-shadow) !important;
+}
+
+[data-theme="aero"] .ds-segmented-btn.active .ds-btn-text,
+[data-theme="aero"] .ds-segmented-btn.active .ds-btn-icon-wrap,
+[data-theme="aero"] .ds-segmented-btn.active .bi,
+[data-theme="aero"] .ds-session-tab.active .ds-truncate,
+[data-theme="aero"] .ds-session-tab.active > i.bi:not(.ds-tab-close),
+[data-theme="aero"] .ds-subtab.active span,
+[data-theme="aero"] .ds-subtab.active .bi,
+[data-theme="aero"] .ds-settings-nav-item.active .bi,
+[data-theme="aero"] .ds-settings-nav-item.active .ds-btn-text,
+[data-theme="aero"] .ds-settings-nav-item.active span,
+[data-theme="aero"] .ds-library-nav-item.active .ds-nav-icon,
+[data-theme="aero"] .ds-library-nav-item.active .ds-nav-label,
+[data-theme="aero"] .ds-bn-tab.active .ds-btn-text,
+[data-theme="aero"] .ds-bn-tab.active .ds-btn-icon-wrap,
+[data-theme="aero"] .ds-bn-tab.active .bi,
+[data-theme="aero"] .ds-bn-tab.active i,
+[data-theme="aero"] .ds-bn-tab.active svg,
+[data-theme="aero"] .ds-session-tab.active .ds-tab-close {
+  color: var(--sw-tab-selected-text) !important;
+  fill: currentColor;
+}
+[data-theme="aero"] .ds-session-tab.active .ds-tab-close:hover {
+  background: color-mix(in srgb, var(--sw-tab-selected-text) 20%, transparent) !important;
+  color: var(--sw-tab-selected-text) !important;
+}
+[data-theme="aero"] .ds-subtab.active:hover,
+[data-theme="aero"] .ds-settings-nav-item.active:hover,
+[data-theme="aero"] .ds-library-nav-item.active:hover,
+[data-theme="aero"] .ds-bn-tab.active:hover {
+  background: var(--sw-tab-selected-bg) !important;
+  border-color: var(--sw-tab-selected-border) !important;
+}
