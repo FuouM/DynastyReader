@@ -4,12 +4,13 @@
  *
  * Adding a theme: add an entry here and a `:root[data-theme="<id>"]` token block in src/styles/themes/.
  */
-import { DEFAULT_THEMES, type SoulWindowOptions } from "soulwindow/runtime";
+import { AERO_THEME, DEFAULT_THEMES, type SoulWindowOptions } from "soulwindow/runtime";
 
 export const THEMES = {
   ...DEFAULT_THEMES,
-  // Add-on theme; SoulWindow core ships light, dark and high contrast only.
-  windows7: { family: "light", label: "Windows 7", meta: "#3a8bdc", bg: "#d2e6f9", text: "#162030" },
+  // SoulWindow's opt-in Aero theme (soulwindow/css/themes/aero.css); DynastyReader's own Aero
+  // chrome is in src/styles/themes/aero.css.
+  aero: AERO_THEME,
 } as const satisfies SoulWindowOptions["themes"];
 
 export const SOULWINDOW_OPTIONS = {
@@ -17,6 +18,8 @@ export const SOULWINDOW_OPTIONS = {
   storagePrefix: "ds-",
   metaId: "ds-theme-color-meta",
   themes: THEMES,
+  // Aero was called "windows7" here before it moved into SoulWindow; a saved "windows7" opens as Aero.
+  themeAliases: { windows7: "aero" },
   density: "comfortable",
   // SoulWindow's layout switch: Auto, Desktop, Mobile (Apple HIG sizes) or Mobile dense (the older,
   // denser phone layout). The choice is saved as ds-layout; an older ds-ui-mode is read when nothing
