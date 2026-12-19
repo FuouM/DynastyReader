@@ -3,9 +3,10 @@
  * Icon-only First, Previous, Page N of Total with Jump-to-Page input & Go, Next, and Last.
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 
 import { t } from "../i18n";
+import { layout } from "../stores/platform";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -72,6 +73,7 @@ export function Pager(props: PagerProps) {
           max={String(Math.max(1, props.totalPages))}
           value={jumpValue()}
           class="input-field ds-pager-input"
+          enterkeyhint="go"
           aria-label={t("dialogs.pager.jumpPrompt")}
           title={t("dialogs.pager.jumpPrompt")}
           onInput={(ev) => setJumpValue((ev.target as HTMLInputElement).value)}
@@ -85,13 +87,16 @@ export function Pager(props: PagerProps) {
         <span class="ds-progress-text ds-pager-label">
           {t("dialogs.pager.ofTotal", { total: props.totalPages })}
         </span>
-        <Button
-          type="submit"
-          class="ds-btn-icon ds-pager-go-btn"
-          icon={<CheckIcon size={12} />}
-          title={t("dialogs.pager.jumpButton")}
-          aria-label={t("dialogs.pager.jumpButton")}
-        />
+        {/* The "Mobile" layout submits with the keyboard's Go key and needs the room for the arrows. */}
+        <Show when={layout() !== "mobile"}>
+          <Button
+            type="submit"
+            class="ds-btn-icon ds-pager-go-btn"
+            icon={<CheckIcon size={12} />}
+            title={t("dialogs.pager.jumpButton")}
+            aria-label={t("dialogs.pager.jumpButton")}
+          />
+        </Show>
       </form>
 
       <Button

@@ -4,5 +4,6 @@ pub mod fs;
 pub mod http;
 pub mod local_import;
 pub mod media;
+pub mod page_image;
 pub mod system;
 pub mod updater;

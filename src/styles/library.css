@@ -8,6 +8,16 @@
   box-sizing: border-box;
   container-type: inline-size;
 }
+/* Pane toolbar: search + sort, then the selection bar. */
+.ds-library-pane-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ds-library-pane-search .input-field {
+  width: 180px;
+}
 /* ==========================================================================
    Desktop Master-Detail Split Layout for Library (WinForms Style)
    ========================================================================== */

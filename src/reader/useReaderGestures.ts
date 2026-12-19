@@ -30,6 +30,8 @@ import {
 
 export function useReaderGestures(s: ReaderSession) {
   const [tapZoneGuide, setTapZoneGuide] = createSignal<TapZoneGuideState | null>(null);
+  /** Page index whose copy / save menu is open (opened by holding or right-clicking a page). */
+  const [pageMenu, setPageMenu] = createSignal<{ index: number } | null>(null);
   const [overscrollGesture, setOverscrollGesture] = createSignal<OverscrollGestureState | null>(null);
   const [directionHintTick, setDirectionHintTick] = createSignal(0);
   const triggerDirectionHint = () => setDirectionHintTick((c) => c + 1);
@@ -63,6 +65,15 @@ export function useReaderGestures(s: ReaderSession) {
     if (relX < 0.22) return "left";
     if (relX > 0.78) return "right";
     return "center";
+  };
+  /** Index of the page whose loaded image is under the point, or null (margins, unloaded pages). */
+  const loadedPageAt = (x: number, y: number): number | null => {
+    const slot = document.elementFromPoint(x, y)?.closest<HTMLElement>(".ds-slot");
+    const img = slot?.querySelector<HTMLImageElement>("img.ds-page-img");
+    if (!slot || !img?.complete || img.naturalWidth === 0) return null;
+    const r = img.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    return Number(slot.dataset.index);
   };
 
   onSettled(() => {
@@ -228,15 +239,17 @@ export function useReaderGestures(s: ReaderSession) {
           touchSlotScrollLeft = target.scrollLeft;
           touchSlotScrollTop = target.scrollTop;
         }
-
-        touchLongPressTimer = window.setTimeout(() => {
-          if (!touchMoved && s.isHorizontal()) {
-            didTouchLongPress = true;
-            triggerHaptic("tap");
-            setTapZoneGuide({ activeZone: getTapZone(t.clientX) });
-          }
-        }, LONG_PRESS_DELAY_MS);
       }
+      // Holding a page opens its copy / save menu; holding a paged-mode margin shows the tap zones.
+      touchLongPressTimer = window.setTimeout(() => {
+        if (touchMoved) return;
+        const page = loadedPageAt(t.clientX, t.clientY);
+        if (page === null && !s.isHorizontal()) return;
+        didTouchLongPress = true;
+        triggerHaptic("tap");
+        if (page !== null) setPageMenu({ index: page });
+        else setTapZoneGuide({ activeZone: getTapZone(t.clientX) });
+      }, LONG_PRESS_DELAY_MS);
     };
 
     const onTouchMove = (ev: TouchEvent): void => {
@@ -247,6 +260,8 @@ export function useReaderGestures(s: ReaderSession) {
       }
       const t = ev.touches[0];
       if (!t) return;
+      // The finger that opened the page menu is still down: it must not turn or drag pages.
+      if (pageMenu() !== null) return;
       const dx = t.clientX - touchStartX;
       const dy = t.clientY - touchStartY;
       const absX = Math.abs(dx);
@@ -325,12 +340,12 @@ export function useReaderGestures(s: ReaderSession) {
       lastTouchEndTime = Date.now();
       clearTouchLongPress();
 
-      if (tapZoneGuide()) {
-        setTapZoneGuide(null);
-        if (didTouchLongPress) {
-          didTouchLongPress = false;
-          return;
-        }
+      if (tapZoneGuide()) setTapZoneGuide(null);
+      if (didTouchLongPress) {
+        didTouchLongPress = false;
+        // No click for the hold: it would land on the page menu's backdrop and close it.
+        if (ev.cancelable) ev.preventDefault();
+        return;
       }
 
       const wasStoppingScroll = wasTouchStoppingScroll;
@@ -661,9 +676,18 @@ export function useReaderGestures(s: ReaderSession) {
 
     vpEl.addEventListener("touchstart", onTouchStart, { passive: true });
     vpEl.addEventListener("touchmove", onTouchMove, { passive: false });
-    vpEl.addEventListener("touchend", onTouchEnd, { passive: true });
+    vpEl.addEventListener("touchend", onTouchEnd, { passive: false });
     vpEl.addEventListener("touchcancel", onTouchCancel, { passive: true });
 
+    // Right-click opens the page menu. A touch hold opens it from its own timer, so the native
+    // long-press context menu (Android WebView) is only suppressed there.
+    const onContextMenu = (ev: MouseEvent): void => {
+      const page = loadedPageAt(ev.clientX, ev.clientY);
+      if (page === null) return;
+      ev.preventDefault();
+      if (!isTouchDown && Date.now() - lastTouchEndTime > 650) setPageMenu({ index: page });
+    };
+    vpEl.addEventListener("contextmenu", onContextMenu);
     vpEl.addEventListener("mousedown", onMouseDown);
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
@@ -708,6 +732,7 @@ export function useReaderGestures(s: ReaderSession) {
       vpEl.removeEventListener("touchend", onTouchEnd);
       vpEl.removeEventListener("touchcancel", onTouchCancel);
 
+      vpEl.removeEventListener("contextmenu", onContextMenu);
       vpEl.removeEventListener("mousedown", onMouseDown);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
@@ -728,5 +753,7 @@ export function useReaderGestures(s: ReaderSession) {
     tapZoneGuide,
     overscrollGesture,
     directionHintTick,
+    pageMenu,
+    closePageMenu: () => setPageMenu(null),
   };
 }

@@ -73,8 +73,7 @@
             name: `0${i + 1}.svg`,
             url: `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='1200' viewBox='0 0 800 1200'><rect fill='%233b82f6' width='100%' height='100%'/><text x='400' y='600' font-size='64' font-family='sans-serif' text-anchor='middle' fill='%23ffffff'>Page ${i + 1}</text></svg>`
           }));
-          return {
-            rows: [
+          const rows = [
               {
                 cache_key: "chapter:hana-ni-arashi-ch01",
                 json_payload: JSON.stringify({
@@ -102,8 +101,11 @@
                   tags: [],
                 }),
               },
-            ],
-          };
+            ];
+          // Point lookups (`WHERE cache_key = ?`) only hit their own fixture row, so
+          // feeds and series pages fall through to httpGet instead of a chapter payload.
+          const key = sql.includes("CACHE_KEY = ?") ? (args.params || [])[0] : undefined;
+          return { rows: key === undefined ? rows : rows.filter((r) => r.cache_key === key) };
         }
         if (sql.includes("FROM READING_PROGRESS")) {
           return {
@@ -614,6 +616,16 @@
           console.error("Live proxy httpDownload error:", e);
         }
         return { written_to: args.outputPath || "", size_bytes: 0, absolute_path: "" };
+      }
+
+      // Reader page export: cached paths are URLs in the browser harness, so read them over HTTP.
+      if (cmd === "pageImagePng" || cmd === "pageImageBytes") {
+        return await (await fetch(args.path)).arrayBuffer();
+      }
+      if (cmd === "plugin:dialog|save") return "/mock/saved/" + ((args.options && args.options.defaultPath) || "page");
+      if (cmd === "plugin:fs|write_file") {
+        (window.__SAVED_FILES__ = window.__SAVED_FILES__ || []).push(args);
+        return null;
       }
 
       // File operations

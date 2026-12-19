@@ -24,6 +24,9 @@ export const setUiMode = (mode: UiMode): void => {
   sw.setLayout(mode);
 };
 
+/** The layout on screen: "desktop", "mobile" or "mobile-dense" ("auto" already resolved). */
+export const layout = layoutSignals.layout;
+
 /** True while either mobile layout ("mobile" or "mobile-dense") is on screen. */
 export const isMobile: Accessor<boolean> = layoutSignals.isMobile;
 

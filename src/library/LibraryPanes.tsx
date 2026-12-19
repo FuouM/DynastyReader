@@ -88,12 +88,12 @@ function PaneToolbar<K>(props: {
       style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;margin-bottom:4px;"
     >
       <Show when={!props.selection.selectMode()} fallback={<div />}>
-        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+        <div class="ds-library-pane-filters">
           <InputField
             value={props.query}
             onInput={props.onQuery}
             placeholder={props.placeholder}
-            style="width:180px;"
+            wrapperClass="ds-library-pane-search"
           />
           <Select value={props.sort} onChange={props.onSort} options={props.sortOptions} />
         </div>

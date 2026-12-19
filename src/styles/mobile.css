@@ -87,9 +87,13 @@
 }
 
 #ds-root[data-mobile] #ds-view-switch,
-#ds-root[data-mobile] .ds-session-tab,
-#ds-root[data-mobile] #ds-page-refresh-btn {
+#ds-root[data-mobile] .ds-session-tab {
   display: none !important;
+}
+/* Fit the longest source name ("MangaDex") instead of clipping it at the desktop width. */
+#ds-root[data-mobile] .ds-source-select {
+  width: auto;
+  min-width: 0;
 }
 #ds-root[data-mobile] #ds-nav-history .ds-segmented-btn {
   width: var(--ds-m-target) !important;
@@ -1230,6 +1234,10 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   margin: 0 !important;
   width: 100% !important;
   box-sizing: border-box !important;
+}
+/* "Mobile" uses SoulWindow's grouped sections (header strip + body); "Mobile dense" keeps the framed box. */
+[data-layout="mobile-dense"] .ds-settings-content .group-box,
+[data-layout="mobile-dense"] .ds-advanced-scroll .group-box {
   background: var(--sys-window-bg, #ffffff) !important;
   border: 1px solid var(--sys-border-dark, #b0b0b0) !important;
   border-radius: 3px !important;
@@ -1477,5 +1485,101 @@ body:has(#ds-root[data-mobile]) #ds-banner {
   flex: 1 1 0;
   min-width: 0;
   padding: 0 4px;
+}
+
+/* ── "Mobile" layout: rows that overflowed or wasted space at 44pt sizes ── */
+
+/* Browse: the check-for-updates button sits at the end of the tab row, and the top pager gets the
+ * next row to itself instead of a third row pushed half off screen. */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-subtabs:has(#ds-browse-top-pager) {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-subtabs:has(#ds-browse-top-pager) .ds-subtabs-left {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-subtabs:has(#ds-browse-top-pager) .ds-subtabs-right {
+  display: contents;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] #ds-browse-top-pager {
+  flex: 1 0 100%;
+  margin: 0;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] #ds-browse-top-pager:empty {
+  display: none;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-scroll-top-btn {
+  width: var(--ds-m-target);
+  padding: 0;
+  justify-content: center;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-scroll-top-btn .ds-btn-text {
+  display: none;
+}
+/* Pager: the "Page" caption gives its room to the arrows (Pager.tsx drops the confirm button). */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-pager-row > .ds-pager-label:first-child {
+  display: none;
+}
+
+/* Feed cards: the title gets the full width; the action buttons form a row under the tags. */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-feed-item .ds-feed-title-row {
+  display: contents;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-feed-item .ds-feed-actions {
+  order: 1;
+  margin-top: 4px;
+}
+
+/* Chapter rows: group and date go under the title instead of cutting it off. */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-chapter-header-line {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-chapter-badge--inline {
+  flex-basis: 100%;
+}
+
+/* Library: the search field takes the row; sort and the selection bar follow. */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-library-pane-filters {
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-library-pane-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-library-pane-search .input-field {
+  width: 100%;
+}
+
+/* Downloaded: filter field and sort each take a full row. */
+:root[data-layout="mobile"] #ds-root[data-mobile] #ds-downloaded-toolbar-left > .input-wrapper,
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-downloaded-sort-wrap {
+  flex: 1 1 100%;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] #ds-downloaded-search {
+  width: 100%;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] #ds-downloaded-sort {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Downloaded chapter rows are tap targets: 44pt tall (the shared rule above unsets min-height). */
+:root[data-layout="mobile"] #ds-root[data-mobile] .ds-downloaded-chapter-list .ds-chapter-row {
+  min-height: 44px !important;
+}
+
+/* Search tab: icon-only Search / Clear leave the keyword field room for its placeholder. */
+:root[data-layout="mobile"] #ds-root[data-mobile] :is(#ds-tab-search-submit, #ds-tab-search-reset) {
+  width: var(--ds-m-target);
+  padding: 0;
+  justify-content: center;
+}
+:root[data-layout="mobile"] #ds-root[data-mobile] :is(#ds-tab-search-submit, #ds-tab-search-reset) .ds-btn-text {
+  display: none;
 }
 }

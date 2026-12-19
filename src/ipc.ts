@@ -277,6 +277,16 @@ export async function ephemeralConvertImages(
   return invoke<EphemeralConvertResult>("ephemeralConvertImages", { ...args });
 }
 
+/** A cached page (path inside the data root) as PNG bytes, for the clipboard. */
+export async function pageImagePng(path: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("pageImagePng", { path });
+}
+
+/** A cached page (path inside the data root) as stored on disk. */
+export async function pageImageBytes(path: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("pageImageBytes", { path });
+}
+
 /* ---------------------------------------------------------------------------
  * Local Import (CBZ)
  * ------------------------------------------------------------------------ */

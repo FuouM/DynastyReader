@@ -131,7 +131,8 @@ export function Topbar() {
                   { value: "mangadex", label: "MangaDex" },
                 ]}
               />
-              <Show when={route().view !== "reader" && route().view !== "cache" && route().view !== "blacklist"}>
+              {/* On phones each feed has its own refresh button; no full page reload in the bar. */}
+              <Show when={!isMobile() && route().view !== "reader" && route().view !== "cache" && route().view !== "blacklist"}>
                 <Button
                   class="ds-btn-icon"
                   id="ds-page-refresh-btn"

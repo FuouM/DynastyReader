@@ -22,6 +22,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(log_plugin)
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init());
 
@@ -82,6 +83,8 @@ pub fn run() {
             commands::fs::dir_stat,
             commands::fs::dir_stat_batch,
             commands::media::ephemeral_convert_images,
+            commands::page_image::page_image_png,
+            commands::page_image::page_image_bytes,
             commands::local_import::scan_archive,
             commands::local_import::import_archive,
             commands::local_import::scan_folder,

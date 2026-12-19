@@ -28,3 +28,18 @@ export async function writeClipboardText(text: string): Promise<void> {
   }
   await navigator.clipboard.writeText(text);
 }
+
+/**
+ * Writes a PNG image to the clipboard through the WebView's async Clipboard API
+ * (the Tauri clipboard plugin cannot write images on Android or iOS). Call it
+ * straight from the click handler: the bytes may still be loading, and
+ * `ClipboardItem` takes the promise so the click still counts as the user
+ * gesture the browser requires. Throws when the clipboard refuses the image.
+ */
+export async function writeClipboardPng(png: Promise<ArrayBuffer>): Promise<void> {
+  if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
+    throw new Error("Copying images is not supported here");
+  }
+  const blob = png.then((bytes) => new Blob([bytes], { type: "image/png" }));
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+}

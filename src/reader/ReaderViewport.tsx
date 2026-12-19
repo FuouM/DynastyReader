@@ -19,9 +19,10 @@ import {
   ReaderTapZoneGuide,
   ReaderDirectionHint,
 } from "./ReaderOverlays";
+import { ReaderPageMenu } from "./ReaderPageMenu";
 export function ReaderViewport(props: { session?: ReaderSession; children?: JSX.Element }) {
   const s = useReader(props.session);
-  const { tapZoneGuide, overscrollGesture, directionHintTick } = useReaderGestures(s);
+  const { tapZoneGuide, overscrollGesture, directionHintTick, pageMenu, closePageMenu } = useReaderGestures(s);
 
 
   // Warm upcoming cached images across page turns & scrolling
@@ -94,6 +95,10 @@ export function ReaderViewport(props: { session?: ReaderSession; children?: JSX.
             readingDirection={s.direction()}
           />
         )}
+      </Show>
+
+      <Show when={pageMenu()} keyed>
+        {(menu) => <ReaderPageMenu session={s} index={menu.index} onClose={closePageMenu} />}
       </Show>
 
       <ReaderDirectionHint

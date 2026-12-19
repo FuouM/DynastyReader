@@ -589,6 +589,15 @@
   /* Reader brightness/contrast/grayscale/sepia filter overlay (QoL-R5). */
   filter: var(--ds-reader-filter, none);
 }
+/* Hold / right-click page menu: one full-width action per row. */
+.ds-page-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ds-page-menu > .win-button {
+  justify-content: flex-start;
+}
 .ds-snap-indicator {
   position: absolute;
   left: 50%;

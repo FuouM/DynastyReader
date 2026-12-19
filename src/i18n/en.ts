@@ -598,6 +598,16 @@ export const en = {
         downloadingProgress: "Downloading page {{current}} of {{total}} ({{cached}}/{{total}} cached · {{pct}}%)",
         waitingToRead: "Page {{current}} of {{total}} · Waiting to read…",
       },
+      pageMenu: {
+        title: "Page {{page}}",
+        copy: "Copy image",
+        save: "Save image…",
+        imageFilter: "Image",
+        copied: "Copied page {{page}} to the clipboard.",
+        copyError: "Could not copy the page: {{msg}}",
+        saved: "Saved page {{page}}.",
+        saveError: "Could not save the page: {{msg}}",
+      },
     },
       wheel: {
         scrollAgainForNext: "Scroll again for Next Page",

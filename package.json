@@ -27,12 +27,13 @@
     "@tauri-apps/api": "^2.12.1",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.8.1",
+    "@tauri-apps/plugin-fs": "^2.4.0",
     "@tauri-apps/plugin-log": "^2.10.0",
     "@tauri-apps/plugin-window-state": "^2.5.0",
     "bootstrap-icons": "^1.11",
     "html-entities": "^2.6.0",
     "solid-js": "^2.0.4",
-    "soulwindow": "git+https://github.com/FuouM/soulwindow.git#28a3a13a48131fc98b54a45fb53952d4f7c50674",
+    "soulwindow": "git+https://github.com/FuouM/soulwindow.git#7fbf793083fa0da55513154b8fb6b95e70c05c91",
     "zod": "^4.6.7"
   },
   "devDependencies": {
