@@ -22,7 +22,8 @@ export interface SeriesDownloadGroup {
 
 // ── 2. Stored / Cached Download Types ──────────────────────────────────────────
 
-export type DownloadedSortMode = "download-desc" | "name-asc" | "read-desc" | "size-desc" | "size-asc";
+export const DOWNLOADED_SORT_MODES = ["download-desc", "name-asc", "read-desc", "size-desc", "size-asc"] as const;
+export type DownloadedSortMode = (typeof DOWNLOADED_SORT_MODES)[number];
 
 export interface DownloadedModel {
   rows: FullyCachedChapterRow[];

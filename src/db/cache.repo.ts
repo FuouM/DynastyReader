@@ -5,6 +5,8 @@ import { DB_NAME } from "../constants";
 import * as ipc from "../ipc";
 import { log } from "../utils/log";
 import { createChangeNotifier } from "../lib/change-notifier";
+import { deleteFiles } from "../lib/delete-files";
+import { splitMdxPermalinks } from "../lib/permalinks";
 import {
   getMangaDexCacheStats,
   getMangaDexPruneCandidates,
@@ -57,12 +59,7 @@ export async function getCachedPageCounts(
   chapterPermalinks: string[],
 ): Promise<ChapterCacheCount[]> {
   if (chapterPermalinks.length === 0) return [];
-  const mdxPerms: string[] = [];
-  const dynastyPerms: string[] = [];
-  for (const p of chapterPermalinks) {
-    if (p.startsWith("mdx:")) mdxPerms.push(p);
-    else dynastyPerms.push(p);
-  }
+  const { mdxIds, others: dynastyPerms } = splitMdxPermalinks(chapterPermalinks);
 
   const results: ChapterCacheCount[] = [];
   if (dynastyPerms.length > 0) {
@@ -73,8 +70,8 @@ export async function getCachedPageCounts(
     );
     results.push(...rows);
   }
-  if (mdxPerms.length > 0) {
-    const mdxCounts = await getMdxCachedPageCounts(mdxPerms.map((p) => p.slice(4)));
+  if (mdxIds.length > 0) {
+    const mdxCounts = await getMdxCachedPageCounts(mdxIds);
     results.push(...mdxCounts.map((r) => ({ chapter_permalink: `mdx:${r.chapter_id}`, n: r.n })));
   }
   return results;
@@ -99,27 +96,6 @@ export async function getCacheOverviewStats(): Promise<CacheOverviewStats> {
     totalSizeBytes: Number(pageRows[0]?.total_bytes ?? 0),
     totalMetadataEntries: Number(metaRows[0]?.count ?? 0),
   };
-}
-
-
-/**
- * Deletes files best-effort. Returns the set of paths that were actually
- * deleted; callers must only remove DB rows for deleted paths so a failed
- * file deletion never orphans an on-disk file the DB has already forgotten.
- */
-async function deleteFiles(paths: string[]): Promise<Set<string>> {
-  const deleted = new Set<string>();
-  await Promise.all(
-    paths.map(async (p) => {
-      try {
-        await ipc.fileDelete(p);
-        deleted.add(p);
-      } catch (err) {
-        log.error("cache.repo", "FileDelete failed; keeping DB row to avoid orphan:", p, err);
-      }
-    }),
-  );
-  return deleted;
 }
 
 /**
@@ -167,7 +143,7 @@ export async function clearCachedGroupPages(chapterPermalinks: string[]): Promis
     `SELECT chapter_permalink, file_path FROM cached_pages WHERE chapter_permalink IN (${inClause(chapterPermalinks.length)})`,
     chapterPermalinks,
   );
-  const deleted = await deleteFiles(rows.map((r) => r.file_path));
+  const deleted = await deleteFiles(rows.map((r) => r.file_path), "cache.repo");
   await deleteCachedPageRows(rows, deleted);
 }
 
@@ -175,7 +151,7 @@ export async function clearAllCachedPages(): Promise<void> {
   const rows = await query<{ chapter_permalink: string; file_path: string }>(
     `SELECT chapter_permalink, file_path FROM cached_pages WHERE chapter_permalink NOT LIKE 'local:%'`,
   );
-  const deleted = await deleteFiles(rows.map((r) => r.file_path));
+  const deleted = await deleteFiles(rows.map((r) => r.file_path), "cache.repo");
   await deleteCachedPageRows(rows, deleted);
 }
 
@@ -264,7 +240,7 @@ export async function clearAllCachedCovers(): Promise<void> {
   const coverRows = await query<{ json_payload: string }>(
     `SELECT json_payload FROM cached_metadata WHERE data_type = 'cover'`,
   );
-  await deleteFiles(coverRows.map((r) => r.json_payload));
+  await deleteFiles(coverRows.map((r) => r.json_payload), "cache.repo");
   await execute(
     `DELETE FROM cached_metadata WHERE data_type = 'cover'`,
   );
@@ -284,7 +260,7 @@ export async function clearAllCacheStorage(): Promise<void> {
   ]);
   const pagePaths = pageRows.map((r) => r.file_path);
   const coverPaths = coverRows.map((r) => r.json_payload);
-  const deletedPaths = await deleteFiles([...pagePaths, ...coverPaths]);
+  const deletedPaths = await deleteFiles([...pagePaths, ...coverPaths], "cache.repo");
 
   // The row deletion is atomic: every statement commits or none do, so a crash
   // between statements can never leave a half-cleared cache. Page deletes are
@@ -373,19 +349,12 @@ export async function getFullyCachedChapterPermalinks(permalinks?: string[]): Pr
   if (permalinks && permalinks.length === 0) return new Set();
 
   const fullyCached = new Set<string>();
-  const mdxPerms: string[] = [];
-  const dynastyPerms: string[] = [];
+  const { mdxIds, others } = splitMdxPermalinks(permalinks ?? []);
+  const dynastyPerms = others.filter((p) => !p.startsWith("local:"));
 
-  if (permalinks) {
-    for (const p of permalinks) {
-      if (p.startsWith("mdx:")) mdxPerms.push(p);
-      else if (!p.startsWith("local:")) dynastyPerms.push(p);
-    }
-  }
-
-  if (mdxPerms.length > 0) {
+  if (mdxIds.length > 0) {
     const { getFullyCachedMdxChapterIds } = await import("../providers/mangadex/db/cache.repo");
-    const mdxCached = await getFullyCachedMdxChapterIds(mdxPerms.map((p) => p.slice(4))).catch(() => new Set<string>());
+    const mdxCached = await getFullyCachedMdxChapterIds(mdxIds).catch(() => new Set<string>());
     for (const id of mdxCached) fullyCached.add(`mdx:${id}`);
   }
 

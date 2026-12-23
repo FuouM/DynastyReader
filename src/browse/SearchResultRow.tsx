@@ -9,12 +9,11 @@ import { showChapterTags } from "../stores/chapter-tags";
 import { decodeEntities, canonicalUrl } from "../utils/formatting";
 import { isContentKind, seriesTypeToPath } from "../taxonomy";
 import { t } from "../i18n";
-import { ListItem, Button, Icon } from "soulwindow/solid";
+import { ListItem } from "soulwindow/solid";
 import { WarningChip } from "../components/Badges";
-import { ExternalLinkButton } from "../components/ActionButtons";
+import { CopyLinkButton, ExternalLinkButton } from "../components/ActionButtons";
 import { FeedItemRow } from "../components/FeedItemRow";
-import { EntityIcon, CheckIcon } from "../components/icons";
-import { useCopyLink } from "../hooks/useCopyLink";
+import { EntityIcon } from "../components/icons";
 import type { AddToCollectionItem } from "../components/AddToCollectionModal";
 import type { SearchResultItem } from "../types/api";
 import type { BlacklistMode } from "../types/blacklist";
@@ -108,11 +107,6 @@ function TaxonomicRow(props: { row: SearchRow; blMode: BlacklistMode }) {
   const isBlacklisted = () => props.row.isBlacklisted;
   const matchedTags = () => props.row.matchedTags;
   const externalUrl = () => canonicalUrl(seriesTypeToPath(item().kind), item().permalink);
-  const { copied, handleCopyLink } = useCopyLink({
-    getUrl: externalUrl,
-    namespace: "search-taxonomic-row",
-  });
-
   const openTaxonomicItem = (): void => {
     if (item().kind === "tag") {
       navigate({ view: "browse", browseTab: "search", withTag: item().title });
@@ -152,13 +146,7 @@ function TaxonomicRow(props: { row: SearchRow; blMode: BlacklistMode }) {
       }
       actions={
         <>
-          <Button
-            class="ds-btn-icon"
-            style={{ "aspect-ratio": "1 / 1" }}
-            icon={copied() ? <CheckIcon /> : <Icon name="link-45deg" />}
-            title={copied() ? t("common.copied") : t("reader.toolbar.copyLink")}
-            onClick={handleCopyLink}
-          />
+          <CopyLinkButton style={{ "aspect-ratio": "1 / 1" }} url={externalUrl()} namespace="search-taxonomic-row" />
           <ExternalLinkButton
             class="ds-btn-icon"
             title={t("browse.search.openExternalTooltip", { kind: item().kind, title: decodeEntities(item().title) })}

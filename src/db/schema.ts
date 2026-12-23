@@ -104,6 +104,33 @@ async function runStep(sql: string, label: string, params: unknown[] = []): Prom
   }
 }
 
+/**
+ * Runs a migration's steps without stopping at the first failure, so one error reports every
+ * broken step. `tryStep` resolves to whether the step succeeded; call `throwIfFailed` last.
+ */
+function createStepRunner(version: number) {
+  const failures: string[] = [];
+  return {
+    failures,
+    tryStep: async (sql: string, label: string, params: unknown[] = []): Promise<boolean> => {
+      try {
+        await runStep(sql, label, params);
+        return true;
+      } catch (err) {
+        log.debug("db/schema", "tryStep failed:", label, err);
+        failures.push(label);
+        return false;
+      }
+    },
+    throwIfFailed: (): void => {
+      if (failures.length === 0) return;
+      const msg = `migration v${version}: ${failures.length} step(s) failed: ${failures.join(", ")}`;
+      log.error("db/schema", msg);
+      throw new Error(`[db/schema] ${msg}`);
+    },
+  };
+}
+
 async function columnExists(table: string, column: string): Promise<boolean> {
   try {
     const rows = await query<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -133,17 +160,7 @@ const MIGRATIONS: Migration[] = [
     version: 1,
     name: "base schema, indexes, reading-history uniqueness, cover-key normalization",
     up: async () => {
-      const failures: string[] = [];
-      const tryStep = async (sql: string, label: string, params: unknown[] = []): Promise<boolean> => {
-        try {
-          await runStep(sql, label, params);
-          return true;
-        } catch (err) {
-          log.debug("db/schema", "tryStep failed:", label, err);
-          failures.push(label);
-          return false;
-        }
-      };
+      const { tryStep, failures, throwIfFailed } = createStepRunner(1);
       for (const sql of SCHEMA) {
         await tryStep(sql, `table: ${sql.slice(0, 60)}`);
       }
@@ -231,26 +248,14 @@ const MIGRATIONS: Migration[] = [
         log.error("db/schema", "blacklist cache init failed:", err);
       }
 
-      if (failures.length > 0) {
-        const msg = `migration v1: ${failures.length} step(s) failed: ${failures.join(", ")}`;
-        log.error("db/schema", msg);
-        throw new Error(`[db/schema] ${msg}`);
-      }
+      throwIfFailed();
     },
   },
   {
     version: 2,
     name: "create directory_entries table with indexes for fast SQLite directory search",
     up: async () => {
-      const failures: string[] = [];
-      const tryStep = async (sql: string, label: string): Promise<void> => {
-        try {
-          await runStep(sql, label);
-        } catch (err) {
-          log.debug("db/schema", "tryStep failed:", label, err);
-          failures.push(label);
-        }
-      };
+      const { tryStep, throwIfFailed } = createStepRunner(2);
       await tryStep(
         `CREATE TABLE IF NOT EXISTS directory_entries (
           kind TEXT NOT NULL,
@@ -270,11 +275,7 @@ const MIGRATIONS: Migration[] = [
         "CREATE INDEX IF NOT EXISTS idx_directory_entries_kind_letter ON directory_entries(kind, letter)",
         "index directory_entries.kind_letter",
       );
-      if (failures.length > 0) {
-        const msg = `migration v2: ${failures.length} step(s) failed: ${failures.join(", ")}`;
-        log.error("db/schema", msg);
-        throw new Error(`[db/schema] ${msg}`);
-      }
+      throwIfFailed();
 
       // Backfill any existing cached directory pages from cached_metadata into directory_entries
       // Best-effort: logs but does not fail the migration (data can be re-synced).
@@ -309,15 +310,7 @@ const MIGRATIONS: Migration[] = [
     version: 3,
     name: "add hot indexes for reading_history, bookmarks, and cached_pages page0",
     up: async () => {
-      const failures: string[] = [];
-      const tryStep = async (sql: string, label: string): Promise<void> => {
-        try {
-          await runStep(sql, label);
-        } catch (err) {
-          log.debug("db/schema", "tryStep failed:", label, err);
-          failures.push(label);
-        }
-      };
+      const { tryStep, throwIfFailed } = createStepRunner(3);
       await tryStep(
         "CREATE INDEX IF NOT EXISTS idx_reading_history_read_at ON reading_history(read_at DESC, id DESC)",
         "index reading_history.read_at",
@@ -330,11 +323,7 @@ const MIGRATIONS: Migration[] = [
         "CREATE INDEX IF NOT EXISTS idx_cached_pages_page0 ON cached_pages(page_index, chapter_permalink)",
         "index cached_pages.page0",
       );
-      if (failures.length > 0) {
-        const msg = `migration v3: ${failures.length} step(s) failed: ${failures.join(", ")}`;
-        log.error("db/schema", msg);
-        throw new Error(`[db/schema] ${msg}`);
-      }
+      throwIfFailed();
     },
   },
   {

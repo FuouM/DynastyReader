@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { createAsyncResource } from "../lib/async-resource";
-import { navigate, canGoBack, goBack } from "../stores/router";
+import { navigate } from "../stores/router";
 import { setActions, showBanner } from "../stores/topbar";
 import { activeProvider } from "../stores/provider";
 import { decodeEntities, formatDate, canonicalUrl, errorMessage } from "../utils/formatting";
@@ -110,14 +110,7 @@ export function BlacklistView(props: { initialTab?: "blacklist" | "whitelist" })
       if (!loaded) return;
       setActions(() => (
         <BackRefreshActions
-          backLabel={canGoBack() ? t("common.back") : t("blacklist.backToLibrary")}
-          onBack={() => {
-            if (canGoBack()) {
-              goBack();
-            } else {
-              navigate({ view: "library" });
-            }
-          }}
+          backToLibraryLabel={t("blacklist.backToLibrary")}
           onRefresh={() => void refetch()}
         />
       ));

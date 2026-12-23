@@ -16,6 +16,7 @@ import type { ContentProvider } from "../stores/provider";
 import { getProvider, getProviderForPermalink, groupByProvider } from "../providers";
 import { getChapterContainerTag } from "../taxonomy";
 import { decodeEntities, slugify } from "../utils/formatting";
+import { splitMdxPermalinks } from "../lib/permalinks";
 export {
   getFollowedRevision,
   getBookmarksRevision,
@@ -219,12 +220,7 @@ export async function getHistoryMap(permalinks: string[]): Promise<Map<string, n
 /** Returns a Set of chapter permalinks that have been recorded in history. */
 export async function getHistoryPermalinks(permalinks: string[]): Promise<Set<string>> {
   if (permalinks.length === 0) return new Set();
-  const mdxIds: string[] = [];
-  const dynastyPerms: string[] = [];
-  for (const p of permalinks) {
-    if (p.startsWith("mdx:")) mdxIds.push(p.slice(4));
-    else dynastyPerms.push(p);
-  }
+  const { mdxIds, others: dynastyPerms } = splitMdxPermalinks(permalinks);
   const result = new Set<string>();
   if (mdxIds.length > 0) {
     const { getMdxHistoryChapterIds } = await import("../providers/mangadex/db/history.repo");
@@ -255,12 +251,7 @@ export async function getBookmark(chapterPermalink: string): Promise<BookmarkRow
 /** Returns a Set of chapter permalinks that have been bookmarked. */
 export async function getBookmarkPermalinks(permalinks: string[]): Promise<Set<string>> {
   if (permalinks.length === 0) return new Set();
-  const mdxIds: string[] = [];
-  const dynastyPerms: string[] = [];
-  for (const p of permalinks) {
-    if (p.startsWith("mdx:")) mdxIds.push(p.slice(4));
-    else dynastyPerms.push(p);
-  }
+  const { mdxIds, others: dynastyPerms } = splitMdxPermalinks(permalinks);
   const result = new Set<string>();
   if (mdxIds.length > 0) {
     const { getMdxBookmarkChapterIds } = await import("../providers/mangadex/db/bookmarks.repo");
