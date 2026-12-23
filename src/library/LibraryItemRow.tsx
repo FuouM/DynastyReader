@@ -11,12 +11,11 @@ import { onCleanup, Show } from "solid-js";
 import { triggerHaptic } from "../utils/haptics";
 import { decodeEntities } from "../utils/formatting";
 import { t } from "../i18n";
-import { ListItem, ConfirmDeleteButton, Button, IconText, Icon } from "soulwindow/solid";
+import { ListItem, ConfirmDeleteButton, Button, IconText } from "soulwindow/solid";
 import { Cover } from "../components/Cover";
 import { OfflineBadge } from "../components/Badges";
-import { ExternalLinkButton } from "../components/ActionButtons";
-import { BlacklistIcon, TrashIcon, CheckIcon } from "../components/icons";
-import { useCopyLink } from "../hooks/useCopyLink";
+import { CopyLinkButton, ExternalLinkButton } from "../components/ActionButtons";
+import { BlacklistIcon, TrashIcon } from "../components/icons";
 export interface LibraryItemRowProps {
   title: string;
   subtitle?: string;
@@ -52,10 +51,6 @@ export function LibraryItemRow(props: LibraryItemRowProps) {
   let startY = 0;
   let longPressTimer: number | null = null;
   let didLongPress = false;
-  const { copied, handleCopyLink } = useCopyLink({
-    getUrl: () => props.externalUrl ?? "",
-    namespace: "library-item-row",
-  });
   const clearLongPress = () => {
     if (longPressTimer !== null) {
       clearTimeout(longPressTimer);
@@ -214,16 +209,7 @@ export function LibraryItemRow(props: LibraryItemRowProps) {
               </Show>
 
               <Show when={props.externalUrl}>
-                <Button
-                  class="ds-btn-icon"
-                  style={{ "aspect-ratio": "1 / 1" }}
-                  icon={copied() ? <CheckIcon /> : <Icon name="link-45deg" />}
-                  title={copied() ? t("common.copied") : t("reader.toolbar.copyLink")}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    void handleCopyLink(ev);
-                  }}
-                />
+                <CopyLinkButton style={{ "aspect-ratio": "1 / 1" }} url={props.externalUrl!} namespace="library-item-row" />
                 <ExternalLinkButton
                   title={t("library.openOnDynastyTooltip")}
                   url={props.externalUrl!}

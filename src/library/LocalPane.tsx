@@ -155,21 +155,20 @@ export function LocalPane(props: LibraryPaneProps) {
     }
   };
 
-  const doImport = async (): Promise<void> => {
-    const p = scanPath();
-    const sr = scanResult();
-    if (!p || !sr) return;
-    const title = editTitle().trim() || sr.series_title;
+  /** Runs an import, then opens the imported series. A cancelled import ends silently. */
+  const runImport = async (
+    title: string,
+    importSeries: () => Promise<string>,
+    closeModal: () => void,
+  ): Promise<void> => {
     setImporting(true);
     setImportProgress(null);
     try {
-      const permalink = await ipc.importArchive(p, { title });
+      const permalink = await importSeries();
       showBanner(t("local.importedBanner", { title }));
-      setScanResult(null);
-      setScanPath(null);
+      closeModal();
       void refetch();
       notifyLocalChanged();
-      // Navigate to series view for imported local series
       navigate({ view: "series", seriesPermalink: permalink, seriesName: title });
     } catch (err) {
       const msg = errorMessage(err);
@@ -180,6 +179,29 @@ export function LocalPane(props: LibraryPaneProps) {
       setImporting(false);
       setImportProgress(null);
     }
+  };
+
+  const closeArchiveImport = (): void => {
+    setScanResult(null);
+    setScanPath(null);
+  };
+  const closeFolderImport = (): void => {
+    setFolderScanResult(null);
+    setFolderScanPath(null);
+    setFolderCoverPath(null);
+  };
+  /** Cancel button of an import modal: aborts a running import, otherwise closes the modal. */
+  const cancelOrClose = (closeModal: () => void): void => {
+    if (importing()) void ipc.cancelImport().catch(() => {});
+    else closeModal();
+  };
+
+  const doImport = async (): Promise<void> => {
+    const p = scanPath();
+    const sr = scanResult();
+    if (!p || !sr) return;
+    const title = editTitle().trim() || sr.series_title;
+    await runImport(title, () => ipc.importArchive(p, { title }), closeArchiveImport);
   };
   const pickAndScanFolder = async (): Promise<void> => {
     setImportMenuOpen(false);
@@ -218,29 +240,12 @@ export function LocalPane(props: LibraryPaneProps) {
     const sr = folderScanResult();
     if (!p || !sr) return;
     const title = folderSeriesTitle().trim() || sr.series_title;
-    const chapterTitle = folderChapterTitle().trim() || t("local.chapterTitleDefault");
-    setImporting(true);
-    try {
-      const permalink = await ipc.importFolder(p, {
-        title,
-        chapter_title: chapterTitle,
-        cover_path: folderCoverPath(),
-      });
-      showBanner(t("local.importedBanner", { title }));
-      setFolderScanResult(null);
-      setFolderScanPath(null);
-      setFolderCoverPath(null);
-      void refetch();
-      notifyLocalChanged();
-      navigate({ view: "series", seriesPermalink: permalink, seriesName: title });
-    } catch (err) {
-      const msg = errorMessage(err);
-      if (!msg.toLowerCase().includes("cancelled")) {
-        showBanner(msg);
-      }
-    } finally {
-      setImporting(false);
-    }
+    const meta = {
+      title,
+      chapter_title: folderChapterTitle().trim() || t("local.chapterTitleDefault"),
+      cover_path: folderCoverPath(),
+    };
+    await runImport(title, () => ipc.importFolder(p, meta), closeFolderImport);
   };
 
   const handleDelete = async (permalink: string): Promise<void> => {
@@ -374,14 +379,7 @@ export function LocalPane(props: LibraryPaneProps) {
           onEditTitle={setEditTitle}
           importing={importing()}
           importProgress={importProgress()}
-          onCancel={() => {
-            if (!importing()) {
-              setScanResult(null);
-              setScanPath(null);
-            } else {
-              void ipc.cancelImport().catch(() => {});
-            }
-          }}
+          onCancel={() => cancelOrClose(closeArchiveImport)}
           onImport={() => void doImport()}
         />
       </Show>
@@ -397,15 +395,7 @@ export function LocalPane(props: LibraryPaneProps) {
           onPickCover={() => void pickImage((p) => setFolderCoverPath(p))}
           onRemoveCover={() => setFolderCoverPath(null)}
           importing={importing()}
-          onCancel={() => {
-            if (!importing()) {
-              setFolderScanResult(null);
-              setFolderScanPath(null);
-              setFolderCoverPath(null);
-            } else {
-              void ipc.cancelImport().catch(() => {});
-            }
-          }}
+          onCancel={() => cancelOrClose(closeFolderImport)}
           onImport={() => void doFolderImport()}
         />
       </Show>

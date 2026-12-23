@@ -30,9 +30,9 @@ import {
   RefreshIcon,
   StorageIcon,
 } from "../components/icons";
-import { Button, IconText, GroupBox, Icon } from "soulwindow/solid";
-import { AddToCollectionButton, ExternalLinkButton } from "../components/ActionButtons";
-import { useCopyLink } from "../hooks/useCopyLink";
+import { Button, IconText, GroupBox } from "soulwindow/solid";
+import { AddToCollectionButton, CopyLinkButton, ExternalLinkButton } from "../components/ActionButtons";
+
 // ── 1. Series Actions ────────────────────────────────────────────────────────
 
 export interface SeriesActionsProps {
@@ -50,11 +50,6 @@ export interface SeriesActionsProps {
 }
 
 export function SeriesActions(props: SeriesActionsProps) {
-  const { copied, handleCopyLink } = useCopyLink({
-    getUrl: () => props.openUrl,
-    namespace: "series-actions",
-  });
-
   return (
     <>
       <Button
@@ -91,13 +86,7 @@ export function SeriesActions(props: SeriesActionsProps) {
       </Show>
       <Show when={props.openUrl}>
         <div class="ds-series-icon-actions">
-          <Button
-            class="ds-btn-icon"
-            style={{ "aspect-ratio": "1 / 1" }}
-            icon={copied() ? <CheckIcon /> : <Icon name="link-45deg" />}
-            title={copied() ? t("common.copied") : t("reader.toolbar.copyLink")}
-            onClick={handleCopyLink}
-          />
+          <CopyLinkButton style={{ "aspect-ratio": "1 / 1" }} url={props.openUrl} namespace="series-actions" />
           <ExternalLinkButton
             class="ds-btn-icon"
             style={{ "aspect-ratio": "1 / 1" }}

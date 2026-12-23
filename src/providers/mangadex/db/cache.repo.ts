@@ -4,9 +4,8 @@
  */
 
 import { execute, query } from "./client";
-import * as ipc from "../../../ipc";
 import { inClause } from "../../../db/paging";
-import { log } from "../../../utils/log";
+import { deleteFiles } from "../../../lib/delete-files";
 import { initMangaDexDb } from "./schema";
 import type { MangaDexCachedPageRow } from "../types";
 import type { FullyCachedChapterRow } from "../../../db/cache.repo";
@@ -93,21 +92,6 @@ export async function getMdxCachedPageCounts(
   );
 }
 
-async function deleteMdxFiles(paths: string[]): Promise<Set<string>> {
-  const deleted = new Set<string>();
-  await Promise.all(
-    paths.map(async (p) => {
-      try {
-        await ipc.fileDelete(p);
-        deleted.add(p);
-      } catch (err) {
-        log.error("mangadex/cache.repo", "fileDelete failed; keeping DB row to avoid orphan:", p, err);
-      }
-    }),
-  );
-  return deleted;
-}
-
 /**
  * Purges all cached page records and files from mangadex.db and disk.
  */
@@ -116,7 +100,7 @@ export async function purgeMangaDexCache(): Promise<void> {
   const rows = await query<{ file_path: string }>(`SELECT file_path FROM cached_pages`);
   const paths = rows.map((r) => r.file_path);
   if (paths.length > 0) {
-    const deleted = await deleteMdxFiles(paths);
+    const deleted = await deleteFiles(paths, "mangadex/cache.repo");
     if (deleted.size > 0) {
       const deletedPaths = [...deleted];
       await execute(`DELETE FROM cached_pages WHERE file_path IN (${inClause(deletedPaths.length)})`, deletedPaths);
@@ -136,7 +120,7 @@ export async function clearMangaDexCachedChapters(chapterIds: string[]): Promise
   );
   const paths = rows.map((r) => r.file_path);
   if (paths.length > 0) {
-    const deleted = await deleteMdxFiles(paths);
+    const deleted = await deleteFiles(paths, "mangadex/cache.repo");
     if (deleted.size > 0) {
       const deletedPaths = [...deleted];
       await execute(

@@ -28,8 +28,7 @@ import { activeProvider } from "../stores/provider";
 import { getWhitelistRevision } from "../providers/mangadex/db/whitelist.repo";
 import { getBlacklistRevision } from "../db/blacklist.repo";
 import { getFollowedRevision } from "../db/library-notifiers";
-import { searchManga, resolveMangaDexEntity } from "../providers/mangadex/api/manga";
-import { formatMangaTitle } from "../providers/mangadex/mapping";
+import { resolveMangaDexEntity } from "../providers/mangadex/api/manga";
 import { Pager } from "../components/Pager";
 import { SubTabs, GroupBox, InputField, IconText, Button } from "soulwindow/solid";
 import { Typeahead } from "../components/Typeahead";
@@ -47,28 +46,14 @@ import {
   getTopPagerFor,
   scrollBrowseToBottom,
   scrollBrowseToTop,
-
   type BrowsePaneApi,
 } from "./browse-state";
 import { BrowseFeed } from "./BrowseFeed";
 import { BrowseDirectory } from "./BrowseDirectory";
 import { BrowseDownloaded } from "./BrowseDownloaded";
 import { BrowseSearch } from "./BrowseSearch";
+import { suggestMangaDex } from "./mangadex-search";
 import { getCacheRevision } from "../db/cache.repo";
-export async function suggestMangaDex(query: string): Promise<Array<{ name: string; type: string }>> {
-  if (!query.trim()) return [];
-  try {
-    const res = await searchManga({ title: query.trim(), limit: 8 });
-    return (res.data || []).map((m) => ({
-      name: formatMangaTitle(m),
-      type: "Series",
-    }));
-  } catch {
-    return [];
-  }
-}
-
-
 
 interface BrowseTabDef {
   id: BrowseTabId;

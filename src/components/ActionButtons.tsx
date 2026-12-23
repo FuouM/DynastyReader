@@ -1,13 +1,17 @@
 /**
  * DynastyReader-only buttons built on SoulWindow's Button: add-to-collection, open-externally,
- * the Library "Back + Refresh" pair and the blacklist display-mode switch.
+ * copy-link, chapter-tag visibility, the Library "Back + Refresh" pair and the blacklist
+ * display-mode switch.
  */
 import type { Accessor } from "solid-js";
 import { Button, Icon, SegmentedSwitch, type ButtonProps } from "soulwindow/solid";
 import { t } from "../i18n";
 import { openExternal } from "../api/navigation";
+import { useCopyLink } from "../hooks/useCopyLink";
+import { showChapterTags, toggleChapterTags } from "../stores/chapter-tags";
+import { canGoBack, goBack, navigate } from "../stores/router";
 import type { BlacklistMode } from "../types/blacklist";
-import { ArrowLeftIcon, ExternalLinkIcon, FolderIcon, RefreshIcon } from "./icons";
+import { ArrowLeftIcon, CheckIcon, ExternalLinkIcon, FolderIcon, RefreshIcon } from "./icons";
 
 export interface AddToCollectionButtonProps extends Omit<ButtonProps, "onClick" | "icon"> {
   onOpen: (anchorEl: HTMLElement) => void;
@@ -56,21 +60,63 @@ export function ExternalLinkButton(props: ExternalLinkButtonProps) {
   );
 }
 
+export interface CopyLinkButtonProps extends Pick<ButtonProps, "style"> {
+  url: string;
+  /** Namespace for error logging. */
+  namespace: string;
+}
+
+/** Icon button that copies `url` and shows a check mark while the copy is fresh. */
+export function CopyLinkButton(props: CopyLinkButtonProps) {
+  const { copied, handleCopyLink } = useCopyLink({
+    getUrl: () => props.url,
+    namespace: props.namespace,
+  });
+  return (
+    <Button
+      class="ds-btn-icon"
+      style={props.style}
+      icon={copied() ? <CheckIcon /> : <Icon name="link-45deg" />}
+      title={copied() ? t("common.copied") : t("reader.toolbar.copyLink")}
+      onClick={handleCopyLink}
+    />
+  );
+}
+
+/** Shows or hides chapter tags in chapter and search lists. */
+export function ChapterTagsToggle() {
+  return (
+    <Button
+      class="ds-btn-compact"
+      title={showChapterTags() ? t("series.hideTagsTooltip") : t("series.showTagsTooltip")}
+      icon={<Icon name="tags" />}
+      text={showChapterTags() ? t("series.hideTags") : t("series.showTags")}
+      onClick={toggleChapterTags}
+    />
+  );
+}
+
 export interface BackRefreshActionsProps {
-  backLabel: string;
-  onBack: () => void;
+  /** Back button label when there is no history to go back to. */
+  backToLibraryLabel: string;
   onRefresh: () => void;
 }
 
-/** The standard "Back + Refresh" top-bar pair used by the Library sub-views. */
+/**
+ * The standard "Back + Refresh" top-bar pair used by the Library sub-views. Back falls
+ * through to the Library when there is no history.
+ */
 export function BackRefreshActions(props: BackRefreshActionsProps) {
   return (
     <>
       <Button
         icon={<ArrowLeftIcon />}
-        text={props.backLabel}
+        text={canGoBack() ? t("common.back") : props.backToLibraryLabel}
         title={t("actionBar.back")}
-        onClick={props.onBack}
+        onClick={() => {
+          if (canGoBack()) goBack();
+          else navigate({ view: "library" });
+        }}
       />
       <Button
         icon={<RefreshIcon />}

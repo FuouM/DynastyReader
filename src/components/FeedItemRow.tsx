@@ -22,15 +22,14 @@ import { addBookmark, getBookmark, removeBookmark } from "../db/library.repo";
 import { getBlacklistMode } from "../db/blacklist.repo";
 import type { CollectionItemKind } from "../types/db";
 import { browseCovers } from "../browse/browse-covers";
-import { BookmarkIcon, CheckIcon } from "./icons";
-import { Button, ListItem, Icon } from "soulwindow/solid";
-import { ExternalLinkButton, AddToCollectionButton } from "./ActionButtons";
+import { BookmarkIcon } from "./icons";
+import { Button, ListItem } from "soulwindow/solid";
+import { ExternalLinkButton, AddToCollectionButton, CopyLinkButton } from "./ActionButtons";
 import { HydratedCover } from "./Cover";
 import { OfflineBadge, WarningChip } from "./Badges";
 import { TagRow } from "./TagRow";
 import type { AddToCollectionItem } from "./AddToCollectionModal";
 import type { SeriesTag } from "../types/api";
-import { useCopyLink } from "../hooks/useCopyLink";
 
 export interface FeedItemData {
   permalink: string;
@@ -96,11 +95,6 @@ export function FeedItemRow(props: FeedItemRowProps) {
     const path = isSeriesKind(cur.kind) ? seriesTypeToPath(cur.kind) : "chapters";
     return canonicalUrl(path, cur.permalink);
   };
-  const { copied, handleCopyLink } = useCopyLink({
-    getUrl: externalUrl,
-    namespace: "feed-item-row",
-  });
-
   const isDirectSeries = () => isSeriesKind(ch().kind);
 
   const openMainTarget = (): void => {
@@ -295,12 +289,7 @@ export function FeedItemRow(props: FeedItemRowProps) {
                 void toggleBookmark();
               }}
             />
-            <Button
-              class="ds-btn-icon"
-              icon={copied() ? <CheckIcon /> : <Icon name="link-45deg" />}
-              title={copied() ? t("common.copied") : t("reader.toolbar.copyLink")}
-              onClick={handleCopyLink}
-            />
+            <CopyLinkButton url={externalUrl()} namespace="feed-item-row" />
             <AddToCollectionButton
               style="flex-shrink:0;"
               title={

@@ -12,7 +12,8 @@ import { OfflineBadge } from "../components/Badges";
 import { CheckIcon, CloudDownloadIcon } from "../components/icons";
 import { Button, Icon } from "soulwindow/solid";
 import { TagPill } from "../components/TagRow";
-import { showChapterTags, toggleChapterTags } from "../stores/chapter-tags";
+import { ChapterTagsToggle } from "../components/ActionButtons";
+import { showChapterTags } from "../stores/chapter-tags";
 export interface ChapterMeta extends ChapterRef {
   volumeHeader?: string;
   tags?: SeriesTag[];
@@ -168,13 +169,7 @@ export function SeriesChapterList(props: SeriesChapterListProps) {
           <div class="ds-row-between ds-chapter-list-header">
             <div class="ds-label">{t("series.chaptersCount", { count: props.chapters.length })}</div>
             <div class="ds-flex-row ds-gap-4">
-              <Button
-                class="ds-btn-compact"
-                title={showChapterTags() ? t("series.hideTagsTooltip") : t("series.showTagsTooltip")}
-                icon={<Icon name="tags" />}
-                text={showChapterTags() ? t("series.hideTags") : t("series.showTags")}
-                onClick={toggleChapterTags}
-              />
+              <ChapterTagsToggle />
               <Button
                 class="ds-btn-compact"
                 title={

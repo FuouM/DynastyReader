@@ -29,23 +29,10 @@ import type { SlotStateKind } from "./reader-queue";
  * it. The reader's signals and stores therefore flush after each write made from an event
  * handler or async callback (no owner), which is what 1.x did. Writes during component setup
  * (an owner is set) and inside effects (a flush is already running: `flush()` does nothing)
- * stay queued, as in 1.x. `readerBatch` groups writes into one flush.
+ * stay queued, as in 1.x.
  */
-let batchDepth = 0;
-
 function flushWrite(): void {
-  if (batchDepth === 0 && !getOwner()) flush();
-}
-
-/** Runs `fn` with the reader's writes held back, then flushes them together. */
-export function readerBatch<T>(fn: () => T): T {
-  batchDepth++;
-  try {
-    return fn();
-  } finally {
-    batchDepth--;
-    flushWrite();
-  }
+  if (!getOwner()) flush();
 }
 
 function createSignal<T>(value: T): [get: () => T, set: (v: T | ((prev: T) => T)) => T] {

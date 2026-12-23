@@ -13,40 +13,32 @@ const TAG_TYPEAHEAD_DEBOUNCE_MS = 200;
 import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { showBanner } from "../stores/topbar";
-import { showChapterTags, toggleChapterTags } from "../stores/chapter-tags";
 import { decodeEntities, errorMessage } from "../utils/formatting";
 import { t } from "../i18n";
 import { searchDynasty } from "../api/search";
 import { suggest } from "../api/directory";
-import { suggestMangaDex } from "./BrowseView";
 import { getBlacklistMode, isItemBlacklisted } from "../db/blacklist.repo";
 import { activeProvider } from "../stores/provider";
-import { MANGADEX_UUID_REGEX } from "../providers/mangadex/api/constants";
-import { getTags, searchManga, searchAuthors, searchScanlationGroups } from "../providers/mangadex/api/manga";
-import { formatMangaTitle, getMangaAuthors, getMangaAuthorEntities } from "../providers/mangadex/mapping";
 import { getFullyCachedChapterPermalinks } from "../db/cache.repo";
 import type { BlacklistMode } from "../types/blacklist";
-
-const MANGADEX_DOUJIN_TAG = "b13b2a48-c720-44a9-9c77-39c9979373fb";
-const MANGADEX_ANTHOLOGY_TAG = "51d83883-4103-437c-b4b1-731cb73d786c";
-const MANGADEX_ONESHOT_TAG = "0234a31e-a729-4e28-9d6a-3f87c4966b9e";
 import {
   setTopPagerFor,
   useTabPane,
   type BrowsePaneApi,
 } from "./browse-state";
 import { createSearchFilters } from "./useSearchFilters";
+import { searchMangaDex, suggestMangaDex, suggestMangaDexTags } from "./mangadex-search";
 import { useCoverHydration } from "./browse-covers";
 import { Pager } from "../components/Pager";
 import { Loading, EmptyState, ErrorRetryRow, GroupBox, Select, IconText, Button, Icon, useDelayedSpinner } from "soulwindow/solid";
 import { Typeahead } from "../components/Typeahead";
+import { ChapterTagsToggle } from "../components/ActionButtons";
 import { BlacklistNotice } from "../components/Badges";
 import { SearchResultRow, type SearchRow } from "./SearchResultRow";
 import { useTriggerWarning } from "../components/TriggerWarning";
 import { useAddToCollection } from "../components/AddToCollectionModal";
 import type {
   SearchClass,
-  SearchResultItem,
   SearchResultPage,
 } from "../types/api";
 import {
@@ -72,26 +64,50 @@ interface SearchModel {
   fullyCachedSet: Set<string>;
   blMode: BlacklistMode;
 }
-/** Single-page MangaDex author or scanlation-group listing. */
-function mdxEntityPage(
-  kind: SearchResultItem["kind"],
-  permalinkPrefix: string,
-  matches: { id: string; attributes: { name: string } }[],
-  query: string,
-): SearchModel {
-  const items: SearchResultItem[] = matches.map((m) => ({
-    kind,
-    title: m.attributes.name,
-    permalink: `${permalinkPrefix}:${m.id}`,
-    tags: [],
-  }));
-  const pageData: SearchResultPage = {
-    items,
-    currentPage: 1,
-    totalPages: 1,
-    query,
-  };
-  return { pageData, fullyCachedSet: new Set<string>(), blMode: getBlacklistMode() };
+/** Tag typeahead plus the removable chips already picked (used for "with" and "without" tags). */
+function TagFilterField(props: {
+  icon: string;
+  label: string;
+  placeholder: string;
+  draft: string;
+  onDraft: (value: string) => void;
+  fetcher: (query: string) => Promise<Array<{ name: string; type: string }>>;
+  onAdd: (tag: string) => void;
+  chipsId: string;
+  chipClass: string;
+  sign: "+" | "-";
+  tags: string[];
+  onRemove: (tag: string) => void;
+}) {
+  return (
+    <div class="ds-col-4">
+      <div class="ds-label-sm">
+        <IconText icon={<Icon name={props.icon} />}>{props.label}</IconText>
+      </div>
+      <div class="ds-relative">
+        <Typeahead
+          value={props.draft}
+          onInputValue={props.onDraft}
+          fetcher={props.fetcher}
+          onSelect={(item) => props.onAdd(item.name)}
+          onEnter={props.onAdd}
+          placeholder={props.placeholder}
+          maxItems={6}
+          debounceMs={TAG_TYPEAHEAD_DEBOUNCE_MS}
+        />
+      </div>
+      <div id={props.chipsId} class="ds-chip-container">
+        <For each={props.tags}>
+          {(tag) => (
+            <span class={`ds-row ds-chip ${props.chipClass}`}>
+              <span>{props.sign} {decodeEntities(tag)}</span>
+              <Icon name="x" class="ds-chip-remove-icon" onClick={() => props.onRemove(tag)} />
+            </span>
+          )}
+        </For>
+      </div>
+    </div>
+  );
 }
 
 export interface BrowseSearchProps {
@@ -114,130 +130,7 @@ export function BrowseSearch(props: BrowseSearchProps) {
     revision: props.revision,
     load: async (page) => {
       if (activeProvider() === "mangadex") {
-        const selClasses = classes();
-        if (selClasses.has("Author")) {
-          const authorMatches = await searchAuthors(q() || "", 20);
-          return mdxEntityPage("author", "mdx-author", authorMatches, q() || "Authors");
-        }
-        if (selClasses.has("Scanlator")) {
-          const groupMatches = await searchScanlationGroups(q() || "", 20);
-          return mdxEntityPage("scanlator", "mdx-group", groupMatches, q() || "Scanlators");
-        }
-
-        const includedTags: string[] = [];
-        const excludedTags: string[] = [];
-        const authorIds: string[] = [];
-        let scanlatorGroupId: string | undefined;
-
-        if (selClasses.has("Doujin")) includedTags.push(MANGADEX_DOUJIN_TAG);
-        if (selClasses.has("Anthology")) includedTags.push(MANGADEX_ANTHOLOGY_TAG);
-        if (selClasses.has("Chapter")) includedTags.push(MANGADEX_ONESHOT_TAG);
-
-        const currentWith = withTags();
-        const currentWithout = withoutTags();
-
-        if (currentWith.length > 0 || currentWithout.length > 0) {
-          try {
-            const allTags = await getTags();
-            const tagMap = new Map<string, string>();
-            for (const t of allTags) {
-              const enName = t.attributes?.name?.en?.toLowerCase();
-              if (enName) tagMap.set(enName, t.id);
-              for (const val of Object.values(t.attributes?.name || {})) {
-                if (val) tagMap.set(val.toLowerCase(), t.id);
-              }
-            }
-            for (const t of currentWith) {
-              const lower = t.toLowerCase();
-              if (t.startsWith("mdx-author:")) {
-                authorIds.push(t.slice("mdx-author:".length));
-              } else if (t.startsWith("mdx-group:")) {
-                scanlatorGroupId = t.slice("mdx-group:".length);
-              } else if (tagMap.has(lower)) {
-                includedTags.push(tagMap.get(lower)!);
-              } else if (t.startsWith("mdx-tag:")) {
-                includedTags.push(t.slice("mdx-tag:".length));
-              } else if (MANGADEX_UUID_REGEX.test(t)) {
-                includedTags.push(t);
-              } else {
-                try {
-                  const [authorMatches, groupMatches] = await Promise.all([
-                    searchAuthors(t, 1),
-                    searchScanlationGroups(t, 1),
-                  ]);
-                  if (authorMatches[0]) {
-                    authorIds.push(authorMatches[0].id);
-                  } else if (groupMatches[0]) {
-                    scanlatorGroupId = groupMatches[0].id;
-                  }
-                } catch {}
-              }
-            }
-            for (const t of currentWithout) {
-              const lower = t.toLowerCase();
-              if (tagMap.has(lower)) {
-                excludedTags.push(tagMap.get(lower)!);
-              } else if (t.startsWith("mdx-tag:")) {
-                excludedTags.push(t.slice("mdx-tag:".length));
-              } else if (MANGADEX_UUID_REGEX.test(t)) {
-                excludedTags.push(t);
-              }
-            }
-          } catch (e) {
-            log.warn("browse-search", "failed to resolve MangaDex tags:", e);
-          }
-        }
-
-        const currentSort = sort();
-        const order: Record<string, "asc" | "desc"> = {};
-        if (currentSort === "name") {
-          order.title = "asc";
-        } else if (currentSort === "created_at") {
-          order.createdAt = "desc";
-        } else if (currentSort === "released_on") {
-          order.latestUploadedChapter = "desc";
-        } else if (q()) {
-          order.relevance = "desc";
-        } else {
-          order.latestUploadedChapter = "desc";
-        }
-
-        const mdxRes = await searchManga({
-          title: q() || undefined,
-          includedTags: includedTags.length > 0 ? includedTags : undefined,
-          excludedTags: excludedTags.length > 0 ? excludedTags : undefined,
-          authorOrArtist: authorIds.length === 1 ? authorIds[0] : undefined,
-          authors: authorIds.length > 1 ? authorIds : undefined,
-          group: scanlatorGroupId,
-          order,
-          limit: 20,
-          offset: (page - 1) * 20,
-        });
-        const totalPages = Math.max(1, Math.ceil((mdxRes.total ?? 0) / 20));
-        const items: SearchResultItem[] = (mdxRes.data || []).map((m) => {
-          const authorEntities = getMangaAuthorEntities(m);
-          const firstAuthor = authorEntities[0];
-          const legacyAuthors = getMangaAuthors(m);
-          return {
-            kind: "series",
-            title: formatMangaTitle(m),
-            permalink: `mdx:${m.id}`,
-            author: firstAuthor
-              ? { name: firstAuthor.name, permalink: `mdx-author:${firstAuthor.id}` }
-              : (legacyAuthors[0] ? { name: legacyAuthors[0], permalink: `mdx-author:${legacyAuthors[0]}` } : undefined),
-            tags: (m.attributes.tags || []).map((t) => ({
-              type: "Tag",
-              name: t.attributes?.name?.en || t.id,
-              permalink: `mdx-tag:${t.id}`,
-            })),
-          };
-        });
-        const pageData: SearchResultPage = {
-          items,
-          currentPage: page,
-          totalPages,
-          query: q() || currentWith.join(", "),
-        };
+        const pageData = await searchMangaDex(filters, page);
         return { pageData, fullyCachedSet: new Set<string>(), blMode: getBlacklistMode() };
       }
       const params = {
@@ -296,43 +189,8 @@ export function BrowseSearch(props: BrowseSearchProps) {
   const addWithoutTag = thenFirstPage(filters.addWithoutTag);
   const removeWithTag = thenFirstPage(filters.removeWithTag);
   const removeWithoutTag = thenFirstPage(filters.removeWithoutTag);
-  const tagSuggest = async (query: string): Promise<Array<{ name: string; type: string }>> => {
-    if (activeProvider() === "mangadex") {
-      try {
-        const allTags = await getTags();
-        const qLower = query.toLowerCase().trim();
-        const matches: Array<{ name: string; type: string }> = [];
-        for (const t of allTags) {
-          const name = t.attributes?.name?.en || Object.values(t.attributes?.name || {})[0] || "";
-          if (name && (!qLower || name.toLowerCase().includes(qLower))) {
-            matches.push({ name, type: "Tag" });
-          }
-        }
-        if (matches.length < 5 && qLower.length >= 2) {
-          try {
-            const [authors, groups] = await Promise.all([
-              searchAuthors(qLower, 5),
-              searchScanlationGroups(qLower, 3),
-            ]);
-            for (const a of authors) {
-              if (a.attributes?.name && !matches.some((m) => m.name === a.attributes.name)) {
-                matches.push({ name: a.attributes.name, type: "Author" });
-              }
-            }
-            for (const g of groups) {
-              if (g.attributes?.name && !matches.some((m) => m.name === g.attributes.name)) {
-                matches.push({ name: g.attributes.name, type: "Scanlator" });
-              }
-            }
-          } catch {}
-        }
-        return matches.slice(0, 10);
-      } catch {
-        return [];
-      }
-    }
-    return suggest(query);
-  };
+  const tagSuggest = (query: string): Promise<Array<{ name: string; type: string }>> =>
+    activeProvider() === "mangadex" ? suggestMangaDexTags(query) : suggest(query);
 
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
 
@@ -389,15 +247,7 @@ export function BrowseSearch(props: BrowseSearchProps) {
       <GroupBox
         class="ds-search-panel"
         title={<IconText icon={<SearchIcon />}>{t("browse.search.panelTitle")}</IconText>}
-        actions={
-          <Button
-            class="ds-btn-compact"
-            title={showChapterTags() ? t("series.hideTagsTooltip") : t("series.showTagsTooltip")}
-            icon={<Icon name="tags" />}
-            text={showChapterTags() ? t("series.hideTags") : t("series.showTags")}
-            onClick={toggleChapterTags}
-          />
-        }
+        actions={<ChapterTagsToggle />}
       >
         <div class="ds-col">
           <form
@@ -476,65 +326,35 @@ export function BrowseSearch(props: BrowseSearchProps) {
           <div
             class="ds-search-grid"
           >
-            <div class="ds-col-4">
-              <div class="ds-label-sm">
-                <IconText icon={<Icon name="plus-circle" />}>{t("browse.search.withTags")}</IconText>
-              </div>
-              <div class="ds-relative">
-                <Typeahead
-                  value={withDraft()}
-                  onInputValue={setWithDraft}
-                  fetcher={tagSuggest}
-                  onSelect={(item) => addWithTag(item.name)}
-                  onEnter={(value) => addWithTag(value)}
-                  placeholder={t("browse.search.withTagsPlaceholder")}
-                  maxItems={6}
-                  debounceMs={TAG_TYPEAHEAD_DEBOUNCE_MS}
-                />
-              </div>
-              <div id="ds-search-with-chips" class="ds-chip-container">
-                <For each={withTags()}>
-                  {(t) => (
-                    <span
-                      class="ds-row ds-chip ds-chip-primary"
-                    >
-                      <span>+ {decodeEntities(t)}</span>
-                      <Icon name="x" class="ds-chip-remove-icon" onClick={() => removeWithTag(t)} />
-                    </span>
-                  )}
-                </For>
-              </div>
-            </div>
+            <TagFilterField
+              icon="plus-circle"
+              label={t("browse.search.withTags")}
+              placeholder={t("browse.search.withTagsPlaceholder")}
+              draft={withDraft()}
+              onDraft={setWithDraft}
+              fetcher={tagSuggest}
+              onAdd={addWithTag}
+              chipsId="ds-search-with-chips"
+              chipClass="ds-chip-primary"
+              sign="+"
+              tags={withTags()}
+              onRemove={removeWithTag}
+            />
 
-            <div class="ds-col-4">
-              <div class="ds-label-sm">
-                <IconText icon={<Icon name="dash-circle" />}>{t("browse.search.withoutTags")}</IconText>
-              </div>
-              <div class="ds-relative">
-                <Typeahead
-                  value={withoutDraft()}
-                  onInputValue={setWithoutDraft}
-                  fetcher={tagSuggest}
-                  onSelect={(item) => addWithoutTag(item.name)}
-                  onEnter={(value) => addWithoutTag(value)}
-                  placeholder={t("browse.search.withoutTagsPlaceholder")}
-                  maxItems={6}
-                  debounceMs={TAG_TYPEAHEAD_DEBOUNCE_MS}
-                />
-              </div>
-              <div id="ds-search-without-chips" class="ds-chip-container">
-                <For each={withoutTags()}>
-                  {(t) => (
-                    <span
-                      class="ds-row ds-chip ds-chip-danger"
-                    >
-                      <span>- {decodeEntities(t)}</span>
-                      <Icon name="x" class="ds-chip-remove-icon" onClick={() => removeWithoutTag(t)} />
-                    </span>
-                  )}
-                </For>
-              </div>
-            </div>
+            <TagFilterField
+              icon="dash-circle"
+              label={t("browse.search.withoutTags")}
+              placeholder={t("browse.search.withoutTagsPlaceholder")}
+              draft={withoutDraft()}
+              onDraft={setWithoutDraft}
+              fetcher={tagSuggest}
+              onAdd={addWithoutTag}
+              chipsId="ds-search-without-chips"
+              chipClass="ds-chip-danger"
+              sign="-"
+              tags={withoutTags()}
+              onRemove={removeWithoutTag}
+            />
 
             <div class="ds-col-4">
               <div class="ds-label-sm">
@@ -583,13 +403,7 @@ export function BrowseSearch(props: BrowseSearchProps) {
                 })()}
               </span>
             </div>
-            <Button
-              class="ds-btn-compact"
-              title={showChapterTags() ? t("series.hideTagsTooltip") : t("series.showTagsTooltip")}
-              icon={<Icon name="tags" />}
-              text={showChapterTags() ? t("series.hideTags") : t("series.showTags")}
-              onClick={toggleChapterTags}
-            />
+            <ChapterTagsToggle />
           </div>
 
           <Show when={model()!.pageData.items.length === 0}>
@@ -603,7 +417,7 @@ export function BrowseSearch(props: BrowseSearchProps) {
             </EmptyState>
           </Show>
 
-<Show when={model()!.pageData.items.length > 0}>
+          <Show when={model()!.pageData.items.length > 0}>
             <Show when={model()!.blMode === "hide" && blacklistedRows().length > 0}>
               <BlacklistNotice
                 count={blacklistedRows().length}

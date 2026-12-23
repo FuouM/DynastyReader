@@ -29,7 +29,7 @@ const [coversEnabledSignal, setCoversEnabledSignal] = persistedSignal(true, {
 const [coverPathMap, setCoverPathMap] = createSignal<Map<string, string>>(new Map(), { equals: false });
 const [coverStateMap, setCoverStateMap] = createSignal<Map<string, CoverState>>(new Map(), { equals: false });
 
-export { coversEnabledSignal, coverStateMap };
+export { coversEnabledSignal };
 
 /** Copy of `prev` with `key` set, evicting the oldest entry when at capacity. */
 function withCappedEntry<V>(prev: Map<string, V>, key: string, value: V): Map<string, V> {

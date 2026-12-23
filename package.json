@@ -18,9 +18,7 @@
   "dependencies": {
     "@solid-primitives/connectivity": "^1.0.0",
     "@solid-primitives/event-listener": "^3.0.0",
-    "@solid-primitives/intersection-observer": "^3.0.0",
     "@solid-primitives/media": "^4.0.0",
-    "@solid-primitives/resize-observer": "^4.1.0",
     "@solid-primitives/scheduled": "^2.1.0",
     "@solid-primitives/storage": "^5.0.1",
     "@solidjs/web": "^2.0.4",

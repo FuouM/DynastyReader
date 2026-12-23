@@ -42,15 +42,23 @@ export async function resolveDynastyTagId(tag: string): Promise<string> {
   }
   return trimmed;
 }
+
+function normalizeSearch(params: SearchParams) {
+  const cleanTags = (tags: string[] | undefined) => (tags ?? []).map((t) => t.trim()).filter(Boolean);
+  return {
+    query: (params.q ?? "").trim(),
+    withTags: cleanTags(params.withTags),
+    withoutTags: cleanTags(params.withoutTags).map((t) => t.toLowerCase()),
+    page: Math.max(1, params.page ?? 1),
+  };
+}
+
 /**
  * Executes a search against Dynasty Scans with SQLite response caching and
  * multi-tag intersection support.
  */
 export async function searchDynasty(params: SearchParams): Promise<SearchResultPage> {
-  const query = (params.q ?? "").trim();
-  const withTags = (params.withTags ?? []).map((t) => t.trim()).filter(Boolean);
-  const withoutTags = (params.withoutTags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean);
-  const page = Math.max(1, params.page ?? 1);
+  const { query, withTags, withoutTags, page } = normalizeSearch(params);
   const displayQuery = query || withTags.join(", ");
 
   // Fast path: completely empty search returns empty page immediately
@@ -135,10 +143,7 @@ export async function searchDynasty(params: SearchParams): Promise<SearchResultP
  * Builds the canonical Dynasty Scans search URL for the given parameters.
  */
 export function buildDynastySearchUrl(params: SearchParams): string {
-  const query = (params.q ?? "").trim();
-  const withTags = (params.withTags ?? []).map((t) => t.trim()).filter(Boolean);
-  const withoutTags = (params.withoutTags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean);
-  const page = Math.max(1, params.page ?? 1);
+  const { query, withTags, withoutTags, page } = normalizeSearch(params);
 
   const searchParams = new URLSearchParams();
   if (query) {

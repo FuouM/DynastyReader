@@ -86,6 +86,22 @@ function CoverPicker(props: {
   );
 }
 
+/** Cancel + Import buttons shared by the archive and folder import modals. */
+function ImportFooter(props: { importing: boolean; onCancel: () => void; onImport: () => void }) {
+  return (
+    <div class="ds-modal-footer-actions">
+      <Button text={t("common.cancel")} onClick={props.onCancel} />
+      <Button
+        icon={<AddIcon />}
+        text={props.importing ? t("local.importing") : t("local.importButton")}
+        onClick={props.onImport}
+        disabled={props.importing}
+        class="primary"
+      />
+    </div>
+  );
+}
+
 // ── 1. Archive Import Modal (CBZ) ──────────────────────────────────────────────
 
 export interface ImportProgressPayload {
@@ -112,18 +128,7 @@ export function ArchiveImportModal(props: ArchiveImportModalProps) {
       open={true}
       onClose={props.onCancel}
       title={t("local.importTitle", { name: sr().file_name })}
-      footer={
-        <div class="ds-modal-footer-actions">
-          <Button text={t("common.cancel")} onClick={props.onCancel} />
-          <Button
-            icon={<AddIcon />}
-            text={props.importing ? t("local.importing") : t("local.importButton")}
-            onClick={props.onImport}
-            disabled={props.importing}
-            class="primary"
-          />
-        </div>
-      }
+      footer={<ImportFooter importing={props.importing} onCancel={props.onCancel} onImport={props.onImport} />}
     >
         <div class="ds-form-stack">
           <label class="ds-form-label-sm">{t("local.seriesTitleLabel")}</label>
@@ -219,18 +224,7 @@ export function FolderImportModal(props: FolderImportModalProps) {
       open={true}
       onClose={props.onCancel}
       title={t("local.importFolderTitle", { name: sr().folder_name })}
-      footer={
-        <div class="ds-modal-footer-actions">
-          <Button text={t("common.cancel")} onClick={props.onCancel} />
-          <Button
-            icon={<AddIcon />}
-            text={props.importing ? t("local.importing") : t("local.importButton")}
-            onClick={props.onImport}
-            disabled={props.importing}
-            class="primary"
-          />
-        </div>
-      }
+      footer={<ImportFooter importing={props.importing} onCancel={props.onCancel} onImport={props.onImport} />}
     >
         <div class="ds-form-stack">
           <label class="ds-form-label-sm">{t("local.seriesTitleLabel")}</label>

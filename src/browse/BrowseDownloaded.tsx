@@ -7,15 +7,12 @@
  * orphan chapters (no series) stay as individual rows below the groups.
  */
 
-import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js";
-import { debounce } from "@solid-primitives/scheduled";
+import { createEffect, For, Show, type Accessor } from "solid-js";
 import { route } from "../stores/router";
 import { t } from "../i18n";
 import { activeProvider } from "../stores/provider";
 import { getProvider } from "../providers";
-import { persistedSignal } from "../lib/persisted-signal";
 import { DownloadManager } from "./DownloadManager";
-import type { FullyCachedChapterRow } from "../db/cache.repo";
 import { enrichCachedChapters } from "../db/cache-aggregate";
 import {
   scrollBrowseToTop,
@@ -28,15 +25,8 @@ import { Loading, EmptyState, useDelayedSpinner } from "soulwindow/solid";
 import { SeriesDownloadedCard } from "./downloads/SeriesDownloadedCard";
 import { OrphanDownloadedCard } from "./downloads/OrphanDownloadedCard";
 import { DownloadedToolbar, DownloadedLegend } from "./downloads/DownloadedToolbar";
-import { buildGroups } from "./downloads/buildGroups";
-import type {
-  DownloadedSortMode,
-  DownloadedModel,
-  DownloadedSeriesGroup,
-  ProcessedCachedChapter,
-} from "./downloads/types";
-
-const PAGE_SIZE = 15;
+import { useDownloadedList } from "./downloads/useDownloadedList";
+import type { DownloadedModel } from "./downloads/types";
 
 export interface BrowseDownloadedProps {
   tabId: string;
@@ -46,39 +36,6 @@ export interface BrowseDownloadedProps {
 }
 
 export function BrowseDownloaded(props: BrowseDownloadedProps) {
-  const [currentPage, setCurrentPage] = createSignal(1);
-  const [sortMode, setSortMode] = persistedSignal<DownloadedSortMode>("download-desc", {
-    name: "ds_downloaded_sort_mode",
-    deserialize: (v) =>
-      v === "download-desc" || v === "name-asc" || v === "read-desc" || v === "size-desc" || v === "size-asc"
-        ? v
-        : "download-desc",
-  });
-  const [query, setQuery] = createSignal("");
-  const [inputVal, setInputVal] = createSignal("");
-  const debouncedSetQuery = debounce((val: string) => {
-    setQuery(val);
-    setCurrentPage(1);
-  }, 200);
-
-  const handleInput = (val: string) => {
-    setInputVal(val);
-    debouncedSetQuery(val);
-  };
-  const resetFilter = (): void => {
-    debouncedSetQuery.clear();
-    setInputVal("");
-    setQuery("");
-    setCurrentPage(1);
-  };
-
-  createEffect(
-    () => route().view !== "browse",
-    (away) => {
-      if (away) resetFilter();
-    },
-  );
-
   const pane = useTabPane<DownloadedModel>({
     active: props.active,
     revision: props.revision,
@@ -91,85 +48,26 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
   props.register?.({ reload: pane.reload, reset: pane.reset });
   const showSpinner = useDelayedSpinner(() => pane.loading());
 
-
-  const model = () => pane.data();
-
-  const filteredRows = createMemo<FullyCachedChapterRow[]>(() => {
-    const data = model();
-    if (!data) return [];
-    const q = query().trim().toLowerCase();
-    if (!q) return data.rows;
-    return data.rows.filter(
-      (r: FullyCachedChapterRow) =>
-        r.chapterTitle.toLowerCase().includes(q) ||
-        (r.seriesName && r.seriesName.toLowerCase().includes(q)) ||
-        r.chapterPermalink.toLowerCase().includes(q),
-    );
-  });
-  const grouped = createMemo(() => {
-    const data = model();
-    return buildGroups(
-      filteredRows(),
-      data?.readHistoryMap ?? new Map(),
-      data?.bookmarkSet ?? new Set(),
-      data?.volumeMap ?? new Map(),
-      sortMode(),
-    );
-  });
-  // Unified display list: each series group occupies one slot and each orphan
-  // chapter occupies its own slot, so pages hold PAGE_SIZE items regardless of
-  // how many oneshots exist (previously all orphans rendered on one page).
-  type DisplayItem =
-    | { kind: "group"; group: DownloadedSeriesGroup }
-    | { kind: "orphan"; orphan: ProcessedCachedChapter };
-  const displayItems = createMemo<DisplayItem[]>(() => {
-    const { groups, orphans } = grouped();
-    const items: DisplayItem[] = groups.map((group) => ({ kind: "group", group }));
-    for (const orphan of orphans) items.push({ kind: "orphan", orphan });
-    return items;
+  const list = useDownloadedList(pane.data, {
+    sortKey: "ds_downloaded_sort_mode",
+    defaultSort: "download-desc",
   });
 
-  const totalPages = createMemo(() =>
-    Math.max(1, Math.ceil(displayItems().length / PAGE_SIZE)),
-  );
-
-  const pagedData = createMemo(() => {
-    const start = (currentPage() - 1) * PAGE_SIZE;
-    const items = displayItems().slice(start, start + PAGE_SIZE);
-    const visibleGroups: DownloadedSeriesGroup[] = [];
-    const visibleOrphans: ProcessedCachedChapter[] = [];
-    for (const item of items) {
-      if (item.kind === "group") visibleGroups.push(item.group);
-      else visibleOrphans.push(item.orphan);
-    }
-    return { visibleGroups, visibleOrphans };
-  });
-
-  const visibleGroups = () => pagedData().visibleGroups;
-  const visibleOrphans = () => pagedData().visibleOrphans;
-
-  // Clamp the current page when deletions/reloads shrink the page count,
-  // otherwise the user is stranded on an empty page with the pager hidden.
   createEffect(
-    () => ({ pages: totalPages(), cur: currentPage() }),
-    ({ pages, cur }) => {
-      if (cur > pages) setCurrentPage(pages);
+    () => route().view !== "browse",
+    (away) => {
+      if (away) list.resetFilter();
     },
   );
 
-  const totalBytes = createMemo(() =>
-    filteredRows().reduce((acc: number, r: FullyCachedChapterRow) => acc + r.totalSizeBytes, 0),
-  );
-
-  const totalChapters = createMemo(() => filteredRows().length);
   const goToPage = (page: number) => {
-    if (page < 1 || page > totalPages()) return;
-    setCurrentPage(page);
+    if (page < 1 || page > list.totalPages()) return;
+    list.setCurrentPage(page);
     scrollBrowseToTop();
   };
 
   createEffect(
-    () => (props.active() ? { pages: totalPages(), cur: currentPage() } : null),
+    () => (props.active() ? { pages: list.totalPages(), cur: list.currentPage() } : null),
     (v) => {
       if (!v) return;
       setTopPagerFor(props.tabId, {
@@ -180,22 +78,18 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
     },
   );
 
-
   return (
     <div class="ds-tab-pane active" id="ds-tab-downloaded">
       {/* Header Controls Bar */}
       <DownloadedToolbar
         inputId="ds-downloaded-search"
-        inputVal={inputVal()}
-        onInput={handleInput}
+        inputVal={list.inputVal()}
+        onInput={list.handleInput}
         inputPlaceholder={t("browse.downloaded.filterPlaceholder")}
-        onClear={resetFilter}
+        onClear={list.resetFilter}
         sortId="ds-downloaded-sort"
-        sortValue={sortMode()}
-        onSortChange={(val) => {
-          setSortMode(val);
-          setCurrentPage(1);
-        }}
+        sortValue={list.sortMode()}
+        onSortChange={list.setSortMode}
         sortOptions={[
           { value: "download-desc", label: t("browse.downloaded.sorts.lastDownloaded") },
           { value: "name-asc", label: t("browse.downloaded.sorts.alphabetical") },
@@ -203,8 +97,8 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
           { value: "size-desc", label: t("cache.sorts.sizeDesc") },
           { value: "size-asc", label: t("cache.sorts.sizeAsc") },
         ]}
-        totalChapters={totalChapters()}
-        totalBytes={totalBytes()}
+        totalChapters={list.filteredRows().length}
+        totalBytes={list.totalBytes()}
         countLabel={t("browse.downloaded.sortBy")}
       />
 
@@ -214,34 +108,30 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
       <DownloadedLegend />
 
       <div id="ds-downloaded-body">
-        <Show when={filteredRows().length === 0 && pane.data() !== undefined}>
+        <Show when={list.filteredRows().length === 0 && pane.data() !== undefined}>
           <EmptyState
             style="padding:24px;text-align:center;"
             icon="cloud-arrow-down"
           >
             <span class="ds-muted">
-              {query().trim()
+              {list.query().trim()
                 ? t("browse.downloaded.noMatching")
                 : t("browse.downloaded.emptyTitle")}
             </span>
           </EmptyState>
         </Show>
 
-        <Show when={visibleGroups().length > 0 || visibleOrphans().length > 0}>
+        <Show when={list.visible().groups.length > 0 || list.visible().orphans.length > 0}>
           <div class="ds-feed-list">
-            <For each={visibleGroups()}>
-              {(g) => (
-                <SeriesDownloadedCard
-                  group={g}
-                />
-              )}
+            <For each={list.visible().groups}>
+              {(g) => <SeriesDownloadedCard group={g} />}
             </For>
 
             {/* Orphan / Standalone Chapters */}
-            <Show when={visibleOrphans().length > 0}>
+            <Show when={list.visible().orphans.length > 0}>
               <OrphanDownloadedCard
-                orphans={visibleOrphans()}
-                totalCount={grouped().orphans.length}
+                orphans={list.visible().orphans}
+                totalCount={list.grouped().orphans.length}
               />
             </Show>
           </div>
@@ -249,15 +139,14 @@ export function BrowseDownloaded(props: BrowseDownloadedProps) {
       </div>
 
       <div id="ds-downloaded-pager" class="ds-pager-wrap">
-        <Show when={totalPages() > 1}>
-          <Pager totalPages={totalPages()} currentPage={currentPage()} onPage={(p) => goToPage(p)} cssText="justify-content:flex-end;margin:0;" />
+        <Show when={list.totalPages() > 1}>
+          <Pager totalPages={list.totalPages()} currentPage={list.currentPage()} onPage={goToPage} cssText="justify-content:flex-end;margin:0;" />
         </Show>
       </div>
 
-      <Show when={showSpinner() && model() === undefined}>
+      <Show when={showSpinner() && pane.data() === undefined}>
         <Loading message={t("common.loading")} />
       </Show>
-
     </div>
   );
 }

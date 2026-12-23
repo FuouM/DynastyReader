@@ -115,5 +115,3 @@ export function t(path: TranslationKey, params?: TranslationParams): string {
   }
   return String(path);
 }
-
-export default t;

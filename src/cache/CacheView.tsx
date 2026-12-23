@@ -6,16 +6,15 @@
  *  - granular cached-works list with filter + sort and per-series delete
  */
 
-import { createEffect, createMemo, createSignal, onSettled, For, Show } from "solid-js";
+import { createEffect, createSignal, onSettled, For, Show } from "solid-js";
 import { createAsyncResource } from "../lib/async-resource";
-import { debounce } from "@solid-primitives/scheduled";
-import { navigate, canGoBack, goBack, setSessionTab } from "../stores/router";
+import { setSessionTab } from "../stores/router";
 import { setActions, showBanner } from "../stores/topbar";
 import { downloadingChapterPermalinks } from "../stores/download";
 import { formatBytes, errorMessage } from "../utils/formatting";
 import { t, getRandomLoadingMessage } from "../i18n";
 import { getSessionTraffic, subscribeSessionTraffic, resetLifetimeTraffic, type SessionTraffic } from "../api/traffic";
-import { getCacheOverviewStats, type FullyCachedChapterRow } from "../db/cache.repo";
+import { getCacheOverviewStats } from "../db/cache.repo";
 import { enrichCachedChapters } from "../db/cache-aggregate";
 import { getDbStats, type DbStats } from "../db/db.manage";
 import { activeProvider } from "../stores/provider";
@@ -26,17 +25,12 @@ import type { CacheOverviewStats } from "../types/db";
 import { SeriesDownloadedCard } from "../browse/downloads/SeriesDownloadedCard";
 import { OrphanDownloadedCard } from "../browse/downloads/OrphanDownloadedCard";
 import { DownloadedToolbar, DownloadedLegend } from "../browse/downloads/DownloadedToolbar";
-import { buildGroups } from "../browse/downloads/buildGroups";
-import type {
-  DownloadedSortMode,
-  DownloadedSeriesGroup,
-  ProcessedCachedChapter,
-} from "../browse/downloads/types";
+import { useDownloadedList, type DownloadedList } from "../browse/downloads/useDownloadedList";
+import type { DownloadedSeriesGroup, ProcessedCachedChapter } from "../browse/downloads/types";
 import { Pager } from "../components/Pager";
 import { EmptyState, Loading, ErrorRetryRow, GroupBox, ConfirmDeleteButton, IconText, Button, StatCard, Icon } from "soulwindow/solid";
 import { BackRefreshActions } from "../components/ActionButtons";
 import { useCacheActions } from "./useCacheActions";
-import { persistedSignal } from "../lib/persisted-signal";
 import { CacheCeilingGroupBox } from "./CacheCeilingGroupBox";
 import {
   ChartIcon,
@@ -55,7 +49,6 @@ export function CacheView() {
   // The subscription reports the current value at once, so it starts after setup (writes are
   // not allowed during it).
   onSettled(() => subscribeSessionTraffic((t) => setTraffic(t)));
-
 
   const [data, { refetch }] = createAsyncResource(activeProvider, async (provider) => {
     const adapter = getProvider(provider);
@@ -85,26 +78,10 @@ export function CacheView() {
     return { stats, dbStats, rows, ...enriched };
   });
 
-  const PAGE_SIZE = 15;
-  const [currentPage, setCurrentPage] = createSignal(1);
-  const [filterText, setFilterText] = createSignal("");
-  const [inputVal, setInputVal] = createSignal("");
-  const [sortMode, setSortMode] = persistedSignal<DownloadedSortMode>("size-desc", {
-    name: "ds_cache_sort_mode",
-    deserialize: (v) =>
-      v === "size-desc" || v === "size-asc" || v === "download-desc" || v === "name-asc" || v === "read-desc"
-        ? v
-        : "size-desc",
+  const list = useDownloadedList(data, {
+    sortKey: "ds_cache_sort_mode",
+    defaultSort: "size-desc",
   });
-  const debouncedSetFilter = debounce((val: string) => {
-    setFilterText(val);
-    setCurrentPage(1);
-  }, 200);
-
-  const handleInput = (val: string) => {
-    setInputVal(val);
-    debouncedSetFilter(val);
-  };
 
   const cacheActions = useCacheActions(refetch);
   const purgeAll = async (): Promise<void> => {
@@ -167,67 +144,6 @@ export function CacheView() {
     void refetch();
   };
 
-  const filteredRows = createMemo<FullyCachedChapterRow[]>(() => {
-    const d = data();
-    if (!d) return [];
-    const q = filterText().trim().toLowerCase();
-    if (!q) return d.rows;
-    return d.rows.filter(
-      (r: FullyCachedChapterRow) =>
-        r.chapterTitle.toLowerCase().includes(q) ||
-        r.seriesName?.toLowerCase().includes(q) ||
-        r.chapterPermalink.toLowerCase().includes(q),
-    );
-  });
-
-  const grouped = createMemo(() => {
-    const d = data();
-    return buildGroups(
-      filteredRows(),
-      d?.readHistoryMap ?? new Map(),
-      d?.bookmarkSet ?? new Set(),
-      d?.volumeMap ?? new Map(),
-      sortMode(),
-    );
-  });
-
-  type DisplayItem =
-    | { kind: "group"; group: DownloadedSeriesGroup }
-    | { kind: "orphan"; orphan: ProcessedCachedChapter };
-  const displayItems = createMemo<DisplayItem[]>(() => {
-    const { groups, orphans } = grouped();
-    const items: DisplayItem[] = groups.map((group) => ({ kind: "group", group }));
-    for (const orphan of orphans) items.push({ kind: "orphan", orphan });
-    return items;
-  });
-
-  const totalPages = createMemo(() =>
-    Math.max(1, Math.ceil(displayItems().length / PAGE_SIZE)),
-  );
-
-  const pagedData = createMemo(() => {
-    const start = (currentPage() - 1) * PAGE_SIZE;
-    const items = displayItems().slice(start, start + PAGE_SIZE);
-    const visibleGroups: DownloadedSeriesGroup[] = [];
-    const visibleOrphans: ProcessedCachedChapter[] = [];
-    for (const item of items) {
-      if (item.kind === "group") visibleGroups.push(item.group);
-      else visibleOrphans.push(item.orphan);
-    }
-    return { visibleGroups, visibleOrphans };
-  });
-
-  createEffect(
-    () => ({ pages: totalPages(), current: currentPage() }),
-    ({ pages, current }) => {
-      if (current > pages) setCurrentPage(pages);
-    },
-  );
-
-  const totalBytes = createMemo(() =>
-    filteredRows().reduce((acc: number, r: FullyCachedChapterRow) => acc + r.totalSizeBytes, 0),
-  );
-
   // Publish the Back + Refresh top-bar actions once data is ready.
   createEffect(
     () => data() !== undefined,
@@ -235,14 +151,7 @@ export function CacheView() {
       if (!ready) return;
       setActions(() => (
         <BackRefreshActions
-          backLabel={canGoBack() ? t("common.back") : t("cache.backToLibrary")}
-          onBack={() => {
-            if (canGoBack()) {
-              goBack();
-            } else {
-              navigate({ view: "library" });
-            }
-          }}
+          backToLibraryLabel={t("cache.backToLibrary")}
           onRefresh={() => void refetch()}
         />
       ));
@@ -269,32 +178,14 @@ export function CacheView() {
         <CacheBody
           stats={data()!.stats}
           dbStats={data()!.dbStats}
-          totalWorks={grouped().groups.length + (grouped().orphans.length > 0 ? 1 : 0)}
+          list={list}
           traffic={traffic}
           hasRows={data()!.rows.length > 0}
-          filteredRowsCount={filteredRows().length}
-          visibleGroups={pagedData().visibleGroups}
-          visibleOrphans={pagedData().visibleOrphans}
-          totalPages={totalPages()}
-          currentPage={currentPage()}
           onPage={(p) => {
-            setCurrentPage(p);
+            list.setCurrentPage(p);
             const container = document.getElementById("ds-cache-view-container");
             if (container) container.scrollTop = 0;
           }}
-          inputVal={inputVal}
-          handleInput={handleInput}
-          clearInput={() => {
-            setInputVal("");
-            setFilterText("");
-            setCurrentPage(1);
-          }}
-          sortMode={sortMode}
-          setSortMode={(v) => {
-            setSortMode(v);
-            setCurrentPage(1);
-          }}
-          totalBytes={totalBytes}
           purgeAll={purgeAll}
           purgePages={purgePages}
           purgeCovers={purgeCovers}
@@ -304,7 +195,6 @@ export function CacheView() {
           deleteSeries={deleteSeries}
           deleteChapter={deleteChapter}
           deleteAllOrphans={deleteAllOrphans}
-          allOrphans={() => grouped().orphans}
           isChapterDownloading={isChapterDownloading}
           onPruned={() => void refetch()}
         />
@@ -316,21 +206,10 @@ export function CacheView() {
 function CacheBody(props: {
   stats: CacheOverviewStats;
   dbStats: DbStats;
-  totalWorks: number;
+  list: DownloadedList;
   traffic: () => SessionTraffic;
   hasRows: boolean;
-  filteredRowsCount: number;
-  visibleGroups: DownloadedSeriesGroup[];
-  visibleOrphans: ProcessedCachedChapter[];
-  totalPages: number;
-  currentPage: number;
   onPage: (page: number) => void;
-  inputVal: () => string;
-  handleInput: (v: string) => void;
-  clearInput: () => void;
-  sortMode: () => DownloadedSortMode;
-  setSortMode: (v: DownloadedSortMode) => void;
-  totalBytes: () => number;
   purgeAll: () => Promise<void>;
   purgePages: () => Promise<void>;
   purgeCovers: () => Promise<void>;
@@ -340,11 +219,13 @@ function CacheBody(props: {
   deleteSeries: (group: DownloadedSeriesGroup) => Promise<void>;
   deleteChapter: (chapterPermalink: string) => Promise<void>;
   deleteAllOrphans: (orphans: ProcessedCachedChapter[]) => Promise<void>;
-  allOrphans: () => ProcessedCachedChapter[];
   isChapterDownloading: (chapterPermalink: string) => boolean;
   onPruned: () => void;
 }) {
   const [integrityOpen, setIntegrityOpen] = createSignal(false);
+  const list = props.list;
+  /** Series groups, plus one for the standalone-chapters card. */
+  const totalWorks = () => list.grouped().groups.length + (list.grouped().orphans.length > 0 ? 1 : 0);
 
   return (
     <>
@@ -360,8 +241,8 @@ function CacheBody(props: {
             label={props.stats.totalCachedChapters === 1 ? t("cache.chaptersCachedSingle") : t("cache.chaptersCached")}
           />
           <StatCard
-            value={props.totalWorks}
-            label={props.totalWorks === 1 ? t("cache.seriesCachedSingle") : t("cache.seriesCached")}
+            value={totalWorks()}
+            label={totalWorks() === 1 ? t("cache.seriesCachedSingle") : t("cache.seriesCached")}
           />
         </div>
       </GroupBox>
@@ -455,7 +336,7 @@ function CacheBody(props: {
       </GroupBox>
       <GroupBox
         class="ds-flex-col"
-        title={<IconText icon={<StorageIcon />}>{t("cache.cachedWorksTitle", { count: props.totalWorks })}</IconText>}
+        title={<IconText icon={<StorageIcon />}>{t("cache.cachedWorksTitle", { count: totalWorks() })}</IconText>}
       >
         <Show
           when={!props.hasRows}
@@ -463,13 +344,13 @@ function CacheBody(props: {
             <>
               <DownloadedToolbar
                 inputId="ds-cache-search"
-                inputVal={props.inputVal()}
-                onInput={props.handleInput}
+                inputVal={list.inputVal()}
+                onInput={list.handleInput}
                 inputPlaceholder={t("cache.filterPlaceholder")}
-                onClear={props.clearInput}
+                onClear={list.resetFilter}
                 sortId="ds-cache-sort"
-                sortValue={props.sortMode()}
-                onSortChange={(val) => props.setSortMode(val)}
+                sortValue={list.sortMode()}
+                onSortChange={list.setSortMode}
                 sortOptions={[
                   { value: "size-desc", label: t("cache.sorts.sizeDesc") },
                   { value: "size-asc", label: t("cache.sorts.sizeAsc") },
@@ -477,8 +358,8 @@ function CacheBody(props: {
                   { value: "name-asc", label: t("browse.downloaded.sorts.alphabetical") },
                   { value: "read-desc", label: t("browse.downloaded.sorts.lastRead") },
                 ]}
-                totalChapters={props.filteredRowsCount}
-                totalBytes={props.totalBytes()}
+                totalChapters={list.filteredRows().length}
+                totalBytes={list.totalBytes()}
                 countLabel={t("cache.sortBy")}
                 cssText="margin-bottom:8px;"
               />
@@ -486,15 +367,15 @@ function CacheBody(props: {
               {/* Legend */}
               <DownloadedLegend />
 
-              <Show when={props.filteredRowsCount === 0}>
+              <Show when={list.filteredRows().length === 0}>
                 <EmptyState style="padding:16px;text-align:center;">
                   <span class="ds-muted">{t("cache.noMatchingWorks")}</span>
                 </EmptyState>
               </Show>
 
-              <Show when={props.visibleGroups.length > 0 || props.visibleOrphans.length > 0}>
+              <Show when={list.visible().groups.length > 0 || list.visible().orphans.length > 0}>
                 <div class="ds-feed-list">
-                  <For each={props.visibleGroups}>
+                  <For each={list.visible().groups}>
                     {(g) => (
                       <SeriesDownloadedCard
                         group={g}
@@ -509,23 +390,23 @@ function CacheBody(props: {
                   </For>
 
                   {/* Orphan / Standalone Chapters */}
-                  <Show when={props.visibleOrphans.length > 0}>
+                  <Show when={list.visible().orphans.length > 0}>
                     <OrphanDownloadedCard
-                      orphans={props.visibleOrphans}
+                      orphans={list.visible().orphans}
                       defaultCollapsed={true}
-                      onDeleteAll={() => void props.deleteAllOrphans(props.allOrphans())}
+                      onDeleteAll={() => void props.deleteAllOrphans(list.grouped().orphans)}
                       isChapterDeleteDisabled={props.isChapterDownloading}
-                      hideDeleteAll={() => props.visibleOrphans.some((o) => props.isChapterDownloading(o.chapterPermalink))}
+                      hideDeleteAll={() => list.visible().orphans.some((o) => props.isChapterDownloading(o.chapterPermalink))}
                     />
                   </Show>
                 </div>
               </Show>
 
-              <Show when={props.totalPages > 1}>
+              <Show when={list.totalPages() > 1}>
                 <div id="ds-downloaded-pager" class="ds-pager-wrap" style="margin-top:8px;">
                   <Pager
-                    totalPages={props.totalPages}
-                    currentPage={props.currentPage}
+                    totalPages={list.totalPages()}
+                    currentPage={list.currentPage()}
                     onPage={props.onPage}
                     cssText="justify-content:flex-end;margin:0;"
                   />
