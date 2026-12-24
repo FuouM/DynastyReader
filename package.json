@@ -31,7 +31,7 @@
     "bootstrap-icons": "^1.11",
     "html-entities": "^2.6.0",
     "solid-js": "^2.0.4",
-    "soulwindow": "git+https://github.com/FuouM/soulwindow.git#7fbf793083fa0da55513154b8fb6b95e70c05c91",
+    "soulwindow": "github:FuouM/soulwindow#v1.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
