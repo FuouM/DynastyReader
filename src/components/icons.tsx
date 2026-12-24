@@ -6,7 +6,7 @@ import { Icon, type IconProps } from "soulwindow/solid";
 import { ENTITY_TAXONOMY } from "../taxonomy";
 import type { SearchResultItem } from "../types/api";
 
-export type BaseIconProps = Omit<IconProps, "name">;
+export type BaseIconProps = Omit<Extract<IconProps, { name: string }>, "name" | "node">;
 
 // ── Common Semantic UI Icons ───────────────────────────────────────────────
 export const SearchIcon = (props: BaseIconProps) => <Icon name="search" {...props} />;
