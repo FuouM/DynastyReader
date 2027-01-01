@@ -1,0 +1,138 @@
+/// The portable data root and the sandbox around it.
+///
+/// Every path a command touches resolves strictly inside the data root. A command may pass a
+/// path relative to the root or an absolute path it was given earlier. Anything that escapes
+/// (`..`, an outside absolute path, a link that leads out, an NTFS trick) is refused.
+namespace dr
+
+/// Where the app keeps its data. One value is made at startup and passed to every command.
+@derive(Eq, Show)
+pub struct Root { dir: str }
+
+const RESERVED: [str; 22] = [
+    "con", "prn", "aux", "nul",
+    "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+]
+
+/// Whether Windows treats `name`, without its extension, as a device.
+pub fn is_reserved_name(name: str) -> bool {
+    let dot: u64 = name.find(".") ?? name.len()
+    let stem = name[0..dot].clone()
+    let low = std.text.ascii_lower_str(stem)
+    for r in RESERVED { if r == low { return true } }
+    false
+}
+
+pub fn is_windows() -> bool { std.path.host_flavor() is .Windows }
+
+pub fn is_sep(b: u8) -> bool { b == '/' || (is_windows() && b == '\\') }
+
+/// The parts of `path` between separators, without empty ones.
+pub fn segments(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..path.len() + 1 {
+        if i == path.len() || is_sep(path.byte(i)) {
+            if i > from { out.push(path[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+/// Refuse names Windows would quietly change or open as a device, on every system, so a data
+/// folder can move between them.
+fn check_segment(seg: str) fails { Fail } {
+    if seg == ".." { fail Fail { msg: "path escapes data directory" } }
+    if seg == "." { return }
+    if seg.contains(":") || seg.ends_with(".") || seg.ends_with(" ") {
+        fail Fail { msg: "illegal path component (NTFS trick or trailing dot/space)" }
+    }
+    if is_reserved_name(seg) { fail Fail { msg: "illegal path component (reserved device name '$seg')" } }
+}
+
+/// Split off what comes before the folders: `C:`, `\\server\share` or a `\\?\` form.
+fn after_prefix(raw: str) -> u64 {
+    if !is_windows() { return 0 }
+    let wp = std.path.parse_win_prefix(std.bytes.of_str(raw))
+    wp.prefix_end
+}
+
+/// `raw` as an absolute path inside the data root. An empty `raw` is the root.
+pub fn resolve_in_root(root: Root, raw: str) -> str needs { std.sys.Fs } fails { Fail } {
+    if raw.is_empty() { return root.dir.clone() }
+    let cut = after_prefix(raw)
+    for seg in segments(raw[cut..raw.len()]) { check_segment(seg)? }
+    let target = if std.path.is_abs(raw) {
+        raw.clone()
+    } else {
+        if cut > 0 || is_sep(raw.byte(0)) { fail Fail { msg: "path escapes data directory" } }
+        std.path.join(root.dir, raw)
+    }
+    let real_root = std.sys.Fs.resolve(root.dir) catch { e => fail io_fail("failed to canonicalize path", e) }
+    let real = std.sys.Fs.resolve(target) catch { e => fail io_fail("failed to canonicalize path", e) }
+    if !std.path.is_under_in(std.path.host_flavor(), real, real_root) {
+        fail Fail { msg: "path escapes data directory" }
+    }
+    target
+}
+
+const DB_SUFFIXES: [str; 6] = [".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite-wal", ".sqlite-shm"]
+
+/// Whether `target` is the root, a database file or a top folder that no command may delete or
+/// write over.
+pub fn is_protected(root: Root, target: str) -> bool needs { std.sys.Fs } fails { Fail } {
+    let real_root = std.sys.Fs.resolve(root.dir) catch { e => fail io_fail("failed to canonicalize path", e) }
+    let real = std.sys.Fs.resolve(target) catch { e => fail io_fail("failed to canonicalize path", e) }
+    if real == real_root { return true }
+    let name = std.text.ascii_lower_str(std.path.file_name(target) ?? "")
+    for suffix in DB_SUFFIXES { if name.ends_with(suffix) { return true } }
+    let parent = std.path.parent(real) ?? ""
+    if parent != real_root { return false }
+    let top = std.text.ascii_lower_str(std.path.file_name(real) ?? "")
+    top == "pages" || top == "local" || top == "logs"
+}
+
+/// Metadata of `path`, following links. `.None` when nothing is there.
+pub fn stat_at(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    if stat_at(path) is .Some(st) { st.kind is .File } else { false }
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    if stat_at(path) is .Some(st) { st.kind is .Dir } else { false }
+}
+
+/// Make `dir` and its parents. An old build could leave a plain file where a folder belongs
+/// (such as `mangadex`); one that is not protected is removed.
+pub fn make_dirs(root: Root, dir: str) needs { std.sys.Fs } fails { Fail } {
+    if (try std.sys.Fs.make_dir_all(dir)) is .Ok(_) { return }
+    let cur = dir.clone()
+    while cur != root.dir && !cur.is_empty() {
+        if is_file(cur) {
+            if is_protected(root, cur)? { fail Fail { msg: "cannot remove protected blocking path component: $cur" } }
+            std.sys.Fs.remove(cur) catch { e => fail io_fail("failed removing blocking file", e) }
+        }
+        let up = std.path.parent(cur) ?? ""
+        if up == cur { break }
+        cur = move up
+    }
+    std.sys.Fs.make_dir_all(dir) catch { e => fail io_fail("failed creating directory", e) }
+}
+
+/// Make the data root, and move aside what early builds left where `mangadex/` belongs now.
+pub fn prepare_root(root: Root) needs { std.sys.Fs } fails { Fail } {
+    std.sys.Fs.make_dir_all(root.dir) catch { e => fail io_fail("failed to create data directory", e) }
+    let legacy = std.path.join(root.dir, "mangadex")
+    if !is_file(legacy) { return }
+    let keep = !is_file(std.path.join(root.dir, MDX_DB))
+    for tail in ["", "-wal", "-shm"] {
+        let from = "$legacy$tail"
+        if !is_file(from) { continue }
+        if keep { let _ = try std.sys.Fs.rename(from, std.path.join(root.dir, "$MDX_DB$tail")) } else { let _ = try std.sys.Fs.remove(from) }
+    }
+}

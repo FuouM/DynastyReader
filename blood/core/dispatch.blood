@@ -1,0 +1,371 @@
+/// Every command the page can call, by the names the Rust build used. Nothing else is reachable.
+namespace dr
+
+/// What a command answers. `Json` is one JSON value.
+pub enum Reply { Json(str), Bytes(Vec<u8>) }
+
+fn null() -> Reply { Reply.Json("null") }
+
+/// A command's arguments.
+struct Args { v: std.json.Value }
+
+fn Args.parse(raw: str) -> Args fails { Fail } {
+    let text = if raw.is_empty() { "{}" } else { raw.clone() }
+    Args { v: std.json.Value.parse(text) catch { _ => fail Fail { msg: "invalid arguments: not JSON" } } }
+}
+
+fn missing(key: str) -> Fail { Fail { msg: "invalid args: missing or wrong type for '$key'" } }
+
+fn Args.opt_str(a: Args, key: str) -> Option<str> { if a.v.get_view(key) is .Some(x) { x.as_str() } else { .None } }
+fn Args.str(a: Args, key: str) -> str fails { Fail } { if a.opt_str(key) is .Some(s) { s } else { fail missing(key) } }
+fn Args.u64_or(a: Args, key: str, fallback: u64) -> u64 { if a.v.get_view(key) is .Some(x) { x.as_u64() ?? fallback } else { fallback } }
+fn Args.flag(a: Args, key: str) -> bool { if a.v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+fn str_list(v: std.json.Value, key: str) -> Vec<str> fails { Fail } {
+    let out: Vec<str> = []
+    if !v.is_array() { fail missing(key) }
+    for i in 0..v.len() {
+        let s: Option<str> = if v.at_view(i) is .Some(x) { x.as_str() } else { .None }
+        if s is .Some(t) { out.push(t) } else { fail missing(key) }
+    }
+    out
+}
+
+fn Args.strs(a: Args, key: str) -> Vec<str> fails { Fail } { if a.v.get_view(key) is .Some(x) { str_list(x, key)? } else { fail missing(key) } }
+
+/// The argument `key` as a whole record.
+fn Args.record<T: std.Json>(a: Args, key: str) -> T fails { Fail } {
+    let raw = if a.v.get_view(key) is .Some(x) { x.encode() } else { fail missing(key) }
+    std.json.decode<T>(raw) catch { e => fail Fail { msg: "invalid args: ${e.format()}" } }
+}
+
+/// A JSON value as SQLite stores it. Lists and records are kept as their text.
+fn sql_value(v: std.json.Value) -> bsqlite.OwnedVal fails { Fail } {
+    match v {
+        .Null => bsqlite.OwnedVal.Null
+        .Bool { value } => int(if value { 1 } else { 0 })
+        .Str { value } => txt(value)
+        .Number { .. } => {
+            if v.as_i64() is .Some(n) { return int(n) }
+            if v.as_u64() is .Some(n) { fail Fail { msg: "integer parameter $n exceeds i64 range" } }
+            if v.as_f64() is .Some(f) { return bsqlite.OwnedVal.Real(f) }
+            fail Fail { msg: "number parameter cannot be represented as i64 or f64" }
+        }
+        _ => txt(v.encode())
+    }
+}
+
+fn sql_values(v: std.json.Value) -> Vec<bsqlite.OwnedVal> fails { Fail } {
+    let out: Vec<bsqlite.OwnedVal> = []
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(sql_value(x)?) } } }
+    out
+}
+
+fn Args.params(a: Args) -> Vec<bsqlite.OwnedVal> fails { Fail } { if a.v.get_view("params") is .Some(x) { sql_values(x)? } else { [] } }
+
+/// Rows as the page reads them: one record per row, keyed by column.
+fn rows_json(t: Table) -> str {
+    let out = std.bytes.Bytes.new()
+    let keys: Vec<str> = []
+    for c in t.columns { keys.push(std.json.encode(c)) }
+    out.push_str("{\"rows\":[")
+    for r in 0..t.rows.len() {
+        if r > 0 { out.push_str(",") }
+        out.push_str("{")
+        for c in 0..keys.len() {
+            if c > 0 { out.push_str(",") }
+            out.push_str(keys[c])
+            out.push_str(":")
+            match t.rows[r][c] {
+                .Null => out.push_str("null")
+                .Int(n) => out.push_i64(n)
+                .Real(f) => out.push_str(std.json.encode(f))
+                .Text(b) => std.json.push_str(mut out, std.text.from_utf8_lossy(b))
+                .Blob(b) => std.json.push_str(mut out, std.text.from_utf8_lossy(b))
+            }
+        }
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    std.text.from_utf8_lossy(out)
+}
+
+@derive(std.Json)
+struct Affected { rows_affected: i64 }
+
+@derive(std.Json)
+struct AffectedEach { rows_affected: Vec<i64> }
+
+fn db_batch(a: Args) -> Reply needs { Db } fails { Fail } {
+    let sqls = a.strs("statements")?
+    let stmts: Vec<Stmt> = []
+    for i in 0..sqls.len() {
+        check_write(sqls[i])?
+        let params: Vec<bsqlite.OwnedVal> = []
+        if a.v.get_view("params") is .Some(all) { if all.is_array() { if all.at_view(i) is .Some(p) { params = sql_values(p)? } } }
+        stmts.push(Stmt { sql: sqls[i].clone(), params })
+    }
+    Reply.Json(std.json.encode(AffectedEach { rows_affected: Db.batch(.Page, a.str("dbName")?, stmts)? }))
+}
+
+@derive(std.Json)
+struct BackupResult { backup_path: str, absolute_path: str, size_bytes: u64 }
+
+fn db_backup(root: Root, name: str) -> Reply needs { Db, std.sys.Clock } fails { Fail } {
+    let file = check_db_name(name)?
+    let backup = "$file.backup.${now_ms()}.db"
+    let path = std.path.join(root.dir, backup)
+    let size = Db.copy_to(name, path)?
+    Reply.Json(std.json.encode(BackupResult { backup_path: backup, absolute_path: path, size_bytes: size }))
+}
+
+@derive(std.Json)
+struct RestoreResult { restored: bool, source_path: str, target: str }
+
+fn db_restore(name: str, source: str) -> Reply needs { Db, std.sys.Fs } fails { Fail } {
+    let from = source.trim()
+    if from.is_empty() { fail Fail { msg: "missing or invalid source path" } }
+    if !is_file(from) { fail Fail { msg: "source is not a file" } }
+    let fd = std.sys.Fs.open(from, .Read) catch { e => fail io_fail("source unreadable", e) }
+    let head: Result<std.bytes.Bytes, Fail> = try read_part(fd, 0, 16)
+    std.sys.Fs.close_quiet(move fd)
+    let good = if head is .Ok(h) { starts_at(h, 0, "SQLite format 3") && h.byte(15) == 0 } else { false }
+    if !good { fail Fail { msg: "source is not a SQLite database" } }
+    Db.replace_with(name, from)?
+    Reply.Json(std.json.encode(RestoreResult { restored: true, source_path: from, target: check_db_name(name)? }))
+}
+
+fn http_args(a: Args) -> HttpReq fails { Fail } {
+    let headers: Vec<Header> = []
+    if a.opt_str("contentType") is .Some(ct) { headers.push(Header { name: "Content-Type", value: ct }) }
+    if a.v.get_view("headers") is .Some(h) {
+        if h is .Object { keys, .. } {
+            for i in 0..keys.len() { if h.get_view(keys[i]) is .Some(x) { if x.as_str() is .Some(s) { headers.push(Header { name: keys[i].clone(), value: s }) } } }
+        }
+    }
+    for h in headers {
+        if h.name.is_empty() || h.name.contains("\n") || h.name.contains("\r") || h.value.contains("\n") || h.value.contains("\r") { fail Fail { msg: "invalid header '${h.name}'" } }
+    }
+    HttpReq { method: a.opt_str("method") ?? "GET", url: a.str("url")?, headers, body: a.opt_str("body"), timeout_ms: a.u64_or("timeoutMs", DEFAULT_TIMEOUT_MS) }
+}
+
+/// Only ordinary web addresses reach the system's browser.
+fn open_link(url: str) needs { Host } fails { Fail } {
+    let u = check_url(url) catch { _ => fail Fail { msg: "only public http/https URLs may be opened" } }
+    Host.open_url(u.text)?
+}
+
+@derive(std.Json)
+struct LogsDir { absolute_path: str }
+
+fn open_logs(root: Root) -> Reply needs { Host, std.sys.Fs } fails { Fail } {
+    let dir = std.path.join(root.dir, "logs")
+    make_dirs(root, dir)?
+    Host.open_dir(dir)?
+    Reply.Json(std.json.encode(LogsDir { absolute_path: dir }))
+}
+
+fn filters_of(opts: std.json.Value) -> Vec<PickFilter> {
+    let out: Vec<PickFilter> = []
+    let .Some(list) = opts.get_view("filters") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        let .Some(f) = list.at_view(i) else { continue }
+        let exts: Vec<str> = if f.get_view("extensions") is .Some(e) { str_list(e, "extensions") ?? [] } else { [] }
+        out.push(PickFilter { name: text_at(f, "name"), extensions: exts })
+    }
+    out
+}
+
+fn flag_at(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+fn pick_open(a: Args) -> Reply needs { Host } fails { Fail } {
+    let none = std.json.Value.Null
+    let o = if a.v.get_view("options") is .Some(x) { x.to_owned() } else { none }
+    let multiple = flag_at(o, "multiple")
+    let got = Host.pick(.Open { title: text_at(o, "title"), directory: flag_at(o, "directory"), multiple, filters: filters_of(o) })?
+    if got.is_empty() { return null() }
+    Reply.Json(if multiple { std.json.encode(got) } else { std.json.encode(got[0]) })
+}
+
+fn pick_save(a: Args) -> Reply needs { Host } fails { Fail } {
+    let none = std.json.Value.Null
+    let o = if a.v.get_view("options") is .Some(x) { x.to_owned() } else { none }
+    let name = std.path.file_name(text_at(o, "defaultPath")) ?? ""
+    let got = Host.pick(.Save { title: text_at(o, "title"), name, filters: filters_of(o) })?
+    if got.is_empty() { null() } else { Reply.Json(std.json.encode(got[0])) }
+}
+
+/// Places the person picked in a save dialog this session. The page may write to these only.
+pub shareable service Picked {
+    fn allow(path: str);
+    fn take(path: str) -> bool;
+}
+
+pub layer Picked.Live: Picked {
+    let paths: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    fn allow(path: str) { paths.with() { mut p => p.push(path.clone()) } }
+    fn take(path: str) -> bool {
+        paths.with() { mut p =>
+            let before = p.len()
+            p.retain { x => x != path }
+            p.len() < before
+        }
+    }
+}
+
+fn save_dialog(a: Args) -> Reply needs { Host, Picked } fails { Fail } {
+    let r = pick_save(a)?
+    if r is .Json(j) { if j != "null" { Picked.allow(std.json.decode<str>(j) ?? "") } }
+    r
+}
+
+/// `body` is the file's contents. The page names the place in a percent-encoded header.
+fn write_picked(a: Args, body: [u8]) -> Reply needs { Host, Picked } fails { Fail } {
+    let path = ""
+    let given = a.str("path")?
+    std.url.decode_component(given, mut path) catch { std.Malformed { .. } => fail missing("path") }
+    if !Picked.take(path) { fail Fail { msg: "this place was not picked in a save dialog" } }
+    Host.write_picked(path, body.to_vec())?
+    null()
+}
+
+fn page_log(a: Args) -> Reply needs { Host } {
+    let level: LogLevel = match a.u64_or("level", 3) { 1 => .Trace, 2 => .Debug, 4 => .Warn, 5 => .Error, _ => .Info }
+    Host.log(level, a.opt_str("message") ?? "")
+    null()
+}
+
+fn rules_of(a: Args) -> Constraints {
+    Constraints {
+        wifi_only: a.flag("wifiOnly"), metered: a.flag("metered"), schedule_enabled: a.flag("scheduleEnabled"),
+        schedule_start: a.opt_str("scheduleStart") ?? "", schedule_end: a.opt_str("scheduleEnd") ?? "",
+        tz_offset_minutes: if a.v.get_view("tzOffsetMinutes") is .Some(x) { x.as_i64() ?? 0 } else { 0 },
+    }
+}
+
+/// Run one command. `body` carries raw bytes for the one command that takes them.
+pub fn handle(root: Root, cmd: str, raw: str, body: [u8]) -> Reply needs { Host, Db, Queue, Imports, Picked, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fail } {
+    let a = Args.parse(raw)?
+    match cmd {
+        "httpGet" => Reply.Json(http_get(http_args(a)?)?)
+        "httpDownload" => Reply.Json(http_download(root, a.str("url")?, a.str("outputPath")?, a.u64_or("timeoutMs", DEFAULT_TIMEOUT_MS))?)
+
+        "dbExecute" => {
+            let sql = a.str("sql")?
+            check_write(sql)?
+            Reply.Json(std.json.encode(Affected { rows_affected: Db.run(.Page, a.str("dbName")?, sql, a.params()?)? }))
+        }
+        "dbQuery" => {
+            let sql = a.str("sql")?
+            check_query(sql)?
+            Reply.Json(rows_json(Db.query(.Page, a.str("dbName")?, sql, a.params()?)?))
+        }
+        "dbExecuteBatch" => db_batch(a)?
+        "dbBackup" => db_backup(root, a.str("dbName")?)?
+        "dbRestoreFromPath" => db_restore(a.str("dbName")?, a.str("sourcePath")?)?
+
+        "fileExists" => Reply.Json(file_exists(root, a.str("path")?, a.u64_or("minSize", 1))?)
+        "fileExistsBatch" => Reply.Json(file_exists_batch(root, a.strs("paths")?, a.u64_or("minSize", 1)))
+        "fileDelete" => {
+            file_delete(root, a.str("path")?)?
+            Reply.Json("{}")
+        }
+        "fileDeleteBatch" => Reply.Json("${file_delete_batch(root, a.strs("paths")?)}")
+        "verifyFileIntegrityBatch" => {
+            let items = a.record<Vec<IntegrityItem>>("items")?
+            Reply.Json(verify_batch(root, items))
+        }
+        "dirStat" => Reply.Json(dir_stat(root, a.opt_str("path") ?? "")?)
+        "dirStatBatch" => Reply.Json(dir_stat_batch(root, a.strs("paths")?))
+
+        "ephemeralConvertImages" => {
+            let pairs = a.record<Vec<Vec<str>>>("conversions")?
+            Reply.Json(convert_images(root, pairs, a.u64_or("quality", 80).to_u32(), a.u64_or("maxDimension", 0).to_u32(), a.u64_or("maxBytes", 0)))
+        }
+        "pageImagePng" => Reply.Bytes(page_png(root, a.str("path")?)?)
+        "pageImageBytes" => Reply.Bytes(page_bytes(root, a.str("path")?)?)
+
+        "scanArchive" => Reply.Json(scan_archive(a.str("path")?)?)
+        "scanFolder" => Reply.Json(scan_folder(a.str("path")?)?)
+        "importArchive" => {
+            let meta = a.record<LocalMeta>("meta")?
+            Reply.Json(std.json.encode(import_archive(root, a.str("path")?, meta)?))
+        }
+        "importFolder" => {
+            let meta = a.record<FolderMeta>("meta")?
+            Reply.Json(std.json.encode(import_folder(root, a.str("path")?, meta)?))
+        }
+        "cancelImport" => {
+            Imports.cancel()
+            null()
+        }
+        "deleteLocalSeries" => {
+            delete_series(root, a.str("permalink")?)?
+            null()
+        }
+        "updateLocalSeries" => {
+            let meta = a.record<UpdateMeta>("meta")?
+            update_series(root, a.str("permalink")?, meta)?
+            null()
+        }
+
+        "enqueueChapters" => {
+            let list = a.record<Vec<DownloadRequest>>("chapters")?
+            Reply.Json(enqueue(list)?)
+        }
+        "getDownloadQueue" => Reply.Json(list_queue()?)
+        "pauseDownloads" => {
+            pause()
+            null()
+        }
+        "resumeDownloads" => {
+            resume()
+            null()
+        }
+        "cancelDownload" => {
+            cancel(a.str("chapterPermalink")?)
+            null()
+        }
+        "retryChapterDownload" => {
+            retry_chapter(a.str("chapterPermalink")?)?
+            null()
+        }
+        "retryFailedDownloads" => {
+            retry_failed(a.str("seriesPermalink")?)?
+            null()
+        }
+        "clearCompletedDownloads" => {
+            clear_completed(a.str("seriesPermalink")?)?
+            null()
+        }
+        "setDownloadConstraints" => {
+            set_constraints(rules_of(a))
+            null()
+        }
+
+        "openUrl" => {
+            open_link(a.str("url")?)?
+            Reply.Json("{}")
+        }
+        "openLogsDir" => open_logs(root)?
+        "checkForUpdates" => Reply.Json(check_for_updates()?)
+        "installUpdate" => {
+            install_update(a.str("downloadUrl")?)?
+            null()
+        }
+
+        "plugin:dialog|open" => pick_open(a)?
+        "plugin:dialog|save" => save_dialog(a)?
+        "plugin:fs|write_file" => write_picked(a, body)?
+        "plugin:clipboard-manager|read_text" => Reply.Json(std.json.encode(Host.read_clipboard()?))
+        "plugin:clipboard-manager|write_text" => {
+            Host.write_clipboard(a.str("text")?)?
+            null()
+        }
+        "plugin:log|log" => page_log(a)
+        // The window keeps its own place; see the platform hosts.
+        "plugin:window-state|restore_state" | "plugin:window-state|save_window_state" => null()
+        _ => fail Fail { msg: "Command $cmd not found" }
+    }
+}

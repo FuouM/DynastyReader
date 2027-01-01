@@ -1,0 +1,10 @@
+/// The one error type commands fail with: a sentence the page shows or logs.
+namespace dr
+
+@derive(Eq, Show)
+pub struct Fail { msg: str }
+
+/// An I/O failure in words, after what was being attempted.
+pub fn io_fail(what: str, e: std.sys.IoError) -> Fail { Fail { msg: "$what: $e" } }
+
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }

@@ -1,0 +1,258 @@
+/// The app's SQLite files, each opened once and shared.
+///
+/// The Rust backend opened a second connection for every background job. Blood's SQLite takes an
+/// exclusive lock on Windows, so here one connection per file serves everything, one statement
+/// at a time. A page may hold a transaction open across calls (migrations do); background
+/// writes wait for it to end.
+namespace dr
+
+pub const MAIN_DB: str = "dynasty_reader.db"
+pub const MDX_DB: str = "mangadex.db"
+
+/// How long background work waits for a page's transaction.
+const TX_WAIT_MS: u64 = 5_000
+const TX_POLL_MS: i64 = 10
+
+/// One statement with its values.
+pub struct Stmt { sql: str, params: Vec<bsqlite.OwnedVal> }
+
+pub struct Table { columns: Vec<str>, rows: Vec<Vec<bsqlite.OwnedVal>> }
+
+/// Who is asking. Only the page may run inside its own open transaction.
+@derive(Copy, Eq)
+pub enum Who { Page, Backend }
+
+pub fn txt(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+pub fn int(n: i64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.Int(n) }
+pub fn uint(n: u64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.Int(n.to_i64()) }
+pub fn opt_txt(s: Option<str>) -> bsqlite.OwnedVal {
+    if s is .Some(v) { bsqlite.OwnedVal.text(v) } else { bsqlite.OwnedVal.Null }
+}
+
+/// The text in a cell. Anything else is empty.
+pub fn cell_txt(t: Table, row: u64, col: u64) -> str {
+    match t.rows[row][col] { .Text(b) => std.text.from_utf8_lossy(b), _ => "" }
+}
+
+pub fn cell_int(t: Table, row: u64, col: u64) -> i64 {
+    match t.rows[row][col] { .Int(n) => n, _ => 0 }
+}
+
+/// A database file name as the page may give it: lower case, no folders.
+pub fn check_db_name(name: str) -> str fails { Fail } {
+    let low = std.text.ascii_lower_str(name.trim())
+    if low.is_empty() { fail Fail { msg: "missing db name" } }
+    for b in std.bytes.of_str(low) {
+        if !(is_word(b) || b == '.' || b == '-') { fail Fail { msg: "invalid database name" } }
+    }
+    if low.starts_with(".") || low.contains("..") { fail Fail { msg: "invalid database name" } }
+    low
+}
+
+pub shareable service Db {
+    fn run(who: Who, name: str, sql: str, params: Vec<bsqlite.OwnedVal>) -> i64 fails { Fail };
+    fn query(who: Who, name: str, sql: str, params: Vec<bsqlite.OwnedVal>) -> Table fails { Fail };
+    /// All of `stmts` or none, with the rows each one changed.
+    fn batch(who: Who, name: str, stmts: Vec<Stmt>) -> Vec<i64> fails { Fail };
+    /// Write everything into the main file, then copy it to `to`.
+    fn copy_to(name: str, to: str) -> u64 fails { Fail };
+    /// Close `name` and put the file `from` in its place.
+    fn replace_with(name: str, from: str) fails { Fail };
+}
+
+/// One file's connection. Until first use, and after a failed open, `db` is an empty database in
+/// memory and `open` is false.
+linear struct Slot { db: bsqlite.Database, open: bool }
+
+linear struct Slots { main: Slot, mdx: Slot }
+
+fn say(e: bsqlite.Error) -> str { bsqlite.error_text(e) }
+
+fn db_fail(what: str, db: bsqlite.Database, e: bsqlite.Error) -> Fail {
+    let kind = if e is .Constraint {
+        if db.last_constraint_kind() is .Some(k) { " ($k)" } else { "" }
+    } else { "" }
+    Fail { msg: "$what: ${say(e)}$kind" }
+}
+
+fn open_file(path: str) -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } fails { Fail } {
+    let db = bsqlite.Database.open_rw(path) catch { e => fail Fail { msg: "failed opening database: ${say(e)}" } }
+    errdefer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.millis(5_000))
+    db.seed_random() catch { e => fail Fail { msg: "failed seeding database: ${say(e)}" } }
+    for pragma in ["PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA foreign_keys=ON"] {
+        let _ = db.exec(pragma) catch { e => fail Fail { msg: "$pragma failed: ${say(e)}" } }
+    }
+    move db
+}
+
+fn empty_db() -> bsqlite.Database needs { std.sys.Fs } fails { Fail } {
+    bsqlite.Database.open_memory_rw() catch { e => fail Fail { msg: "failed opening database: ${say(e)}" } }
+}
+
+/// Put `db` in the slot and close what was there.
+fn put(mut s: Slot, move db: bsqlite.Database, open: bool) needs { std.sys.Fs } {
+    let old = std.mem.replace(mut s.db, move db)
+    s.open = open
+    bsqlite.Database.close(move old)
+}
+
+fn ready(mut s: Slot, path: str) needs { std.sys.Fs, std.sys.Random } fails { Fail } {
+    if s.open && !s.db.is_poisoned() { return }
+    if s.open { put(mut s, empty_db()?, false) }
+    put(mut s, open_file(path)?, true)
+}
+
+fn close_slots(move m: std.sync.Mutex<Slots>) needs { std.sys.Fs } {
+    let Slots { main, mdx } = std.sync.Mutex.into_inner(move m)
+    let Slot { db: a, open: _ } = move main
+    let Slot { db: b, open: _ } = move mdx
+    bsqlite.Database.close(move a)
+    bsqlite.Database.close(move b)
+}
+
+fn new_slots() -> std.sync.Mutex<Slots> needs { std.sys.Fs } fails { Fail } {
+    let a = empty_db()?
+    errdefer bsqlite.Database.close(move a)
+    let b = empty_db()?
+    std.sync.Mutex.new(Slots { main: Slot { db: move a, open: false }, mdx: Slot { db: move b, open: false } })
+}
+
+fn run_one(mut db: bsqlite.Database, sql: str, params: Vec<bsqlite.OwnedVal>) -> i64 needs { std.sys.Fs } fails { Fail } {
+    db.exec_params(sql, params.view_of()) catch { e => fail db_fail("db execute failed", db, e) }
+}
+
+fn query_one(mut db: bsqlite.Database, sql: str, params: Vec<bsqlite.OwnedVal>) -> Table needs { std.sys.Fs } fails { Fail } {
+    let set = db.query_params(sql, params.view_of()) catch { e => fail db_fail("db query failed", db, e) }
+    let columns: Vec<str> = []
+    for c in set.columns { columns.push(std.text.from_utf8_lossy(c.name)) }
+    let rows: Vec<Vec<bsqlite.OwnedVal>> = []
+    for r in 0..set.len() {
+        let row: Vec<bsqlite.OwnedVal> = []
+        for c in 0..columns.len() {
+            if set.cell(r, c) is .Some(v) { row.push(v.to_owned()) } else { row.push(.Null) }
+        }
+        rows.push(row)
+    }
+    Table { columns, rows }
+}
+
+fn batch_one(mut db: bsqlite.Database, stmts: Vec<Stmt>) -> Vec<i64> needs { std.sys.Fs } fails { Fail } {
+    let _ = db.exec("BEGIN IMMEDIATE") catch { e => fail db_fail("failed starting transaction", db, e) }
+    let changed: Vec<i64> = []
+    for s in stmts {
+        let n = run_one(mut db, s.sql, s.params) catch {
+            f => {
+                let _ = try db.exec("ROLLBACK")
+                fail f
+            }
+        }
+        changed.push(n)
+    }
+    let _ = db.exec("COMMIT") catch {
+        e => {
+            let f = db_fail("failed committing batch", db, e)
+            let _ = try db.exec("ROLLBACK")
+            fail f
+        }
+    }
+    changed
+}
+
+enum Job {
+    Run { sql: str, params: Vec<bsqlite.OwnedVal> }
+    Query { sql: str, params: Vec<bsqlite.OwnedVal> }
+    Batch { stmts: Vec<Stmt> }
+    Image
+}
+
+enum Out { Count(i64), Rows(Table), Counts(Vec<i64>), Bytes(Vec<u8>) }
+
+fn do_job(mut db: bsqlite.Database, job: Job) -> Out needs { std.sys.Fs } fails { Fail } {
+    match job {
+        .Run { sql, params } => Out.Count(run_one(mut db, sql, params)?)
+        .Query { sql, params } => Out.Rows(query_one(mut db, sql, params)?)
+        .Batch { stmts } => Out.Counts(batch_one(mut db, stmts)?)
+        .Image => {
+            let bytes = db.export_bytes() catch { e => fail db_fail("backup failed", db, e) }
+            Out.Bytes(bytes)
+        }
+    }
+}
+
+/// `.None` while a page transaction keeps backend work out.
+fn on_slot(mut s: Slot, path: str, who: Who, job: Job) -> Option<Out> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {
+    ready(mut s, path)?
+    if who is .Backend && s.db.is_in_transaction() { return .None }
+    s.db.set_clock_wall_ns(std.sys.Clock.wall().ns)
+    .Some(do_job(mut s.db, job)?)
+}
+
+fn db_path_of(root: Root, name: str) -> (str, bool) fails { Fail } {
+    let file = check_db_name(name)?
+    if file != MAIN_DB && file != MDX_DB { fail Fail { msg: "unknown database '$file'" } }
+    (std.path.join(root.dir, file), file == MAIN_DB)
+}
+
+fn run_job(m: std.sync.Mutex<Slots>, root: Root, who: Who, name: str, job: Job) -> Out needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {
+    let (path, is_main) = db_path_of(root, name)?
+    let waited: u64 = 0
+    while true {
+        let got: Option<Out> = m.with() { mut slots =>
+            if is_main { on_slot(mut slots.main, path, who, job)? } else { on_slot(mut slots.mdx, path, who, job)? }
+        }
+        if got is .Some(v) { return v }
+        if waited >= TX_WAIT_MS { break }
+        std.sys.Clock.sleep(std.time.millis(TX_POLL_MS))
+        waited += TX_POLL_MS.to_u64()
+    }
+    fail Fail { msg: "database is busy with another transaction" }
+}
+
+/// Swap the file under a closed connection. The next call opens the new one.
+fn swap_file(mut s: Slot, path: str, from: str) needs { std.sys.Fs } fails { Fail } {
+    if s.open { put(mut s, empty_db()?, false) }
+    let tmp = "$path.restore-tmp"
+    let _ = std.sys.Fs.copy_file_with(from, tmp, std.sys.CopyOptions {}) catch { e => fail io_fail("failed to restore", e) }
+    for side in ["$path-wal", "$path-shm"] { if is_file(side) { let _ = try std.sys.Fs.remove(side) } }
+    std.sys.Fs.rename(tmp, path) catch {
+        e => {
+            let _ = try std.sys.Fs.remove(tmp)
+            fail io_fail("failed to restore", e)
+        }
+    }
+}
+
+pub layer Db.Live(root: Root): Db needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {
+    let slots: std.sync.Mutex<Slots> = new_slots()?
+    defer close_slots(move slots)
+
+    fn run(who: Who, name: str, sql: str, params: Vec<bsqlite.OwnedVal>) -> i64 fails { Fail } {
+        match run_job(slots, root, who, name, Job.Run { sql: sql.clone(), params: params.clone() })? { .Count(n) => n, _ => 0 }
+    }
+    fn query(who: Who, name: str, sql: str, params: Vec<bsqlite.OwnedVal>) -> Table fails { Fail } {
+        match run_job(slots, root, who, name, Job.Query { sql: sql.clone(), params: params.clone() })? {
+            .Rows(t) => t
+            _ => Table { columns: [], rows: [] }
+        }
+    }
+    fn batch(who: Who, name: str, stmts: Vec<Stmt>) -> Vec<i64> fails { Fail } {
+        match run_job(slots, root, who, name, Job.Batch { stmts: stmts.clone() })? { .Counts(v) => v, _ => [] }
+    }
+    fn copy_to(name: str, to: str) -> u64 fails { Fail } {
+        match run_job(slots, root, .Backend, name, .Image)? {
+            .Bytes(b) => {
+                let size = b.len()
+                std.sys.Fs.write_atomic(to, b) catch { e => fail io_fail("failed writing backup", e) }
+                size
+            }
+            _ => 0
+        }
+    }
+    fn replace_with(name: str, from: str) fails { Fail } {
+        let (path, is_main) = db_path_of(root, name)?
+        slots.with() { mut all =>
+            if is_main { swap_file(mut all.main, path, from)? } else { swap_file(mut all.mdx, path, from)? }
+        }
+    }
+}

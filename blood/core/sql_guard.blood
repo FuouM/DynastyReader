@@ -1,0 +1,83 @@
+/// Which SQL a page may run. The page is the app's own, so this is a second fence: a query may
+/// only read, and nothing may drop a table, attach a file or reach an unlisted `PRAGMA`.
+namespace dr
+
+const PRAGMAS: [str; 12] = [
+    "user_version", "table_info", "journal_mode", "synchronous", "foreign_keys", "busy_timeout",
+    "wal_checkpoint", "page_count", "page_size", "freelist_count", "index_list", "index_info",
+]
+
+fn is_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+/// The position after spaces and comments at `at`.
+fn skip_blank(sql: str, at: u64) -> u64 {
+    let i = at
+    while i < sql.len() {
+        let b = sql.byte(i)
+        if b == ' ' || b == '\n' || b == '\t' || b == '\r' || b == 12 {
+            i += 1
+        } else if b == '-' && i + 1 < sql.len() && sql.byte(i + 1) == '-' {
+            while i < sql.len() && sql.byte(i) != '\n' { i += 1 }
+        } else if b == '/' && i + 1 < sql.len() && sql.byte(i + 1) == '*' {
+            i += 2
+            while i + 1 < sql.len() && !(sql.byte(i) == '*' && sql.byte(i + 1) == '/') { i += 1 }
+            i = std.num.min(i + 2, sql.len())
+        } else {
+            return i
+        }
+    }
+    i
+}
+
+/// The first `n` bare words of `sql`, in lower case.
+fn leading_words(sql: str, n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while out.len() < n {
+        i = skip_blank(sql, i)
+        let from = i
+        while i < sql.len() && is_word(sql.byte(i)) { i += 1 }
+        if i == from { break }
+        let word = sql[from..i].clone()
+        out.push(std.text.ascii_lower_str(word))
+    }
+    out
+}
+
+fn refuse(what: str) -> Fail { Fail { msg: "not authorized: $what" } }
+
+fn check_pragma(words: Vec<str>) fails { Fail } {
+    let name = words.get(1) ?? ""
+    for p in PRAGMAS { if p == name { return } }
+    fail refuse("PRAGMA $name")
+}
+
+/// Refuse anything but a read.
+pub fn check_query(sql: str) fails { Fail } {
+    let words = leading_words(sql, 2)
+    let verb = words.get(0) ?? ""
+    match verb {
+        "select" | "values" | "with" => {}
+        "pragma" => check_pragma(words)?
+        _ => fail refuse("$verb in a query")
+    }
+}
+
+/// Refuse statements that could wipe a table or reach another file.
+pub fn check_write(sql: str) fails { Fail } {
+    let words = leading_words(sql, 3)
+    let verb = words.get(0) ?? ""
+    let next = words.get(1) ?? ""
+    match verb {
+        "insert" | "replace" | "update" | "delete" | "alter" | "vacuum" | "begin" | "commit" | "end" | "rollback" | "savepoint" | "release" | "with" => {}
+        "create" => {
+            let kind = if next == "unique" || next == "temp" || next == "temporary" { words.get(2) ?? "" } else { next.clone() }
+            if kind != "table" && kind != "index" { fail refuse("CREATE $kind") }
+        }
+        "drop" => if next != "index" { fail refuse("DROP $next") }
+        "pragma" => check_pragma(words)?
+        _ => fail refuse("$verb")
+    }
+}

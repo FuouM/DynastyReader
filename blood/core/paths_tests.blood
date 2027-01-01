@@ -1,0 +1,49 @@
+namespace dr
+
+fn ok_path(root: Root, raw: str) -> bool needs { std.sys.Fs } { (try resolve_in_root(root, raw)) is .Ok(_) }
+
+test "the sandbox keeps every path inside the root" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-paths")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        assert resolve_in_root(root, "")? == root.dir
+        assert resolve_in_root(root, "pages/a.jpg")? == std.path.join(root.dir, "pages/a.jpg")
+        for bad in ["../escape", "a/../../b", "/etc/passwd", "covers/x.webp.", "covers/x.webp ", "covers/a:b.webp", "con/a.jpg"] {
+            assert !ok_path(root, bad)
+        }
+        assert ok_path(root, "covers/x.webp")
+        let abs = std.path.join(root.dir, "pages/s.jpg")
+        assert resolve_in_root(root, abs)? == abs
+        assert !ok_path(root, std.path.join(root.dir, "pages/../../outside.txt"))
+    }
+}
+
+test "databases and the top folders are protected" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-protect")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        for name in ["dynasty_reader.db", "dynasty_reader.db-wal", "mangadex.db", "pages", "local", "logs"] {
+            assert is_protected(root, std.path.join(root.dir, name))?
+        }
+        assert is_protected(root, root.dir)?
+        assert !is_protected(root, std.path.join(root.dir, "pages/ch1/001.webp"))?
+        assert !is_protected(root, std.path.join(root.dir, "local/series_slug"))?
+    }
+}
+
+test "a file in the way of a folder is cleared, a database is not" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-dirs")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        std.sys.write_text(std.path.join(root.dir, "mangadex"), "old")?
+        let dir = std.path.join(root.dir, "mangadex/pages/x")
+        make_dirs(root, dir)?
+        assert is_dir(dir)
+        std.sys.write_text(std.path.join(root.dir, "a.db"), "keep")?
+        assert (try make_dirs(root, std.path.join(root.dir, "a.db/b"))) is .Err(_)
+        assert is_file(std.path.join(root.dir, "a.db"))
+    }
+}
