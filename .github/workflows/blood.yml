@@ -1,0 +1,243 @@
+# Builds the Blood version of the app. Runs only when started by hand from the Actions tab.
+# It publishes nothing: each job leaves its build as an artifact of the run.
+name: Blood Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platform(s) to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - 'all'
+          - 'linux'
+          - 'windows'
+          - 'android'
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The same version as `toolchain` in blood/workspace.blood. Hashes are from the release page.
+  BLOOD_VERSION: '0.0.30'
+  BLOOD_LINUX_SHA256: '634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab'
+  BLOOD_WINDOWS_SHA256: 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec'
+
+jobs:
+  linux:
+    name: Linux x64
+    if: inputs.platform == 'all' || inputs.platform == 'linux'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 libwebkit2gtk-4.1-dev
+
+      - &install-blood
+        name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_LINUX_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - &build-frontend
+        name: Build the frontend and pack it
+        run: |
+          npm ci
+          npm run build
+          node scripts/pack-web.mjs
+
+      - name: Check and test
+        working-directory: blood
+        run: |
+          blood --version
+          blood check
+          blood test
+
+      - name: Build
+        working-directory: blood
+        run: |
+          mkdir -p out
+          blood build app.main -o out/DynastyReader
+
+      - name: Package
+        run: scripts/package-linux.sh
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: DynastyReader-blood-linux
+          path: blood/out/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
+    runs-on: windows-2022
+    env:
+      LLVM_VERSION: '21.1.8'
+      LLVM_SHA256: '749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47'
+    steps:
+      # The sources hold LF line endings, and `blood` checks files by their bytes.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      # This step and the next follow Blood's own install-llvm-windows action.
+      - name: Enter the Visual Studio x64 shell
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "No Visual Studio with the x64 C++ tools" }
+          Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          $before = $env:PATH -split ';'
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          $env:PATH -split ';' | Where-Object { $_ -and $before -notcontains $_ } | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+          foreach ($v in "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir") {
+            $value = [Environment]::GetEnvironmentVariable($v)
+            if ($value) { "$v=$value" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          $file = "clang+llvm-$env:LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          $archive = Join-Path $env:RUNNER_TEMP "llvm.tar.xz"
+          curl.exe -fsSL --retry 3 -o $archive "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/$file"
+          if ($LASTEXITCODE) { throw "LLVM did not download" }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:LLVM_SHA256) { throw "LLVM has the wrong hash" }
+          $llvm = Join-Path $env:RUNNER_TEMP "llvm"
+          New-Item -ItemType Directory $llvm | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf $archive --strip-components=1 -C $llvm
+          if ($LASTEXITCODE) { throw "LLVM did not unpack" }
+          "$llvm\bin" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+          "BLOOD_CC=$llvm\bin\clang.exe" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "blood.zip"
+          curl.exe -fsSL --retry 3 -o $archive "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          if ($LASTEXITCODE) { throw "Blood did not download" }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:BLOOD_WINDOWS_SHA256) { throw "Blood has the wrong hash" }
+          $blood = Join-Path $env:RUNNER_TEMP "blood"
+          Expand-Archive $archive $blood
+          "$blood\bin" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build the frontend and pack it
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          node scripts/pack-web.mjs
+          node scripts/fetch-webview2.mjs
+
+      - name: Build
+        shell: bash
+        working-directory: blood
+        run: |
+          blood --version
+          blood check
+          mkdir -p out
+          blood build app.main -o out/DynastyReader.exe
+
+      - name: Set the icon and version
+        shell: bash
+        run: |
+          npm install --no-save resedit@3.1.1
+          node scripts/set-exe-info.mjs blood/out/DynastyReader.exe
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: DynastyReader-blood-windows
+          path: blood/out/DynastyReader.exe
+          if-no-files-found: error
+
+      # After the upload, so a failing test still leaves a program to look at.
+      - name: Test
+        shell: bash
+        working-directory: blood
+        run: blood test
+
+  android:
+    name: Android arm64
+    if: inputs.platform == 'all' || inputs.platform == 'android'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Find the Android NDK
+        run: |
+          ndk=${ANDROID_NDK_HOME:-}
+          [ -d "$ndk" ] || ndk=$(ls -1d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          [ -d "$ndk" ] || { echo "::error::Android NDK not found in runner environment!"; exit 1; }
+          echo "Using the NDK at $ndk"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - *install-blood
+
+      - *build-frontend
+
+      - name: Build the Blood library
+        working-directory: blood
+        run: |
+          libs=android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$libs"
+          blood build app --emit cdylib --target android-arm64 -o "$libs/libdynasty_reader.so"
+
+      # A debug build signs itself with a throwaway key, so it needs no secret and can be installed.
+      # It cannot update an app signed with the release key.
+      - name: Build the APK
+        working-directory: blood/android
+        run: |
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/DynastyReader-blood-arm64-debug.apk"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: DynastyReader-blood-android
+          path: ${{ runner.temp }}/DynastyReader-blood-arm64-debug.apk
+          if-no-files-found: error
