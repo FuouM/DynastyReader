@@ -10,7 +10,8 @@ Package {
     ffi: Ffi {
         symbols: ["dr_*"]
         common: Link {
-            c_sources: ["native/shared.c", "native/web_gen.c"]
+            // `host_android.c` is empty elsewhere. Android reads only this section.
+            c_sources: ["native/shared.c", "native/web_gen.c", "native/host_android.c"]
             include_dirs: ["native"]
         }
         linux: Link {
@@ -23,6 +24,14 @@ Package {
             ]
             libs: ["webkit2gtk-4.1", "javascriptcoregtk-4.1", "gtk-3", "gdk-3", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
             ld_flags: ["-pthread"]
+        }
+        // `scripts/fetch-webview2.mjs` puts Microsoft's loader in `native/webview2`.
+        windows: Link {
+            c_sources: ["native/host_windows.c"]
+            c_flags: ["-std=gnu17", "-D_CRT_SECURE_NO_WARNINGS"]
+            lib_dirs: ["native/webview2/x64"]
+            libs: ["WebView2LoaderStatic", "winhttp", "ole32", "shell32", "shlwapi", "user32", "gdi32", "advapi32", "version", "uuid"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }
 }

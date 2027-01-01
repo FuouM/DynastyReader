@@ -1,8 +1,11 @@
-# Builds the Blood version of the app. Runs only when started by hand from the Actions tab.
+# Builds the Blood version of the app. Runs only when started by hand: put the label `blood-build`
+# on a pull request, or use the Actions tab once this file is on `main`.
 # It publishes nothing: each job leaves its build as an artifact of the run.
 name: Blood Build
 
 on:
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       platform:
@@ -28,11 +31,13 @@ env:
   BLOOD_VERSION: '0.0.30'
   BLOOD_LINUX_SHA256: '634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab'
   BLOOD_WINDOWS_SHA256: 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec'
+  # Without this, Blood's x64 builds need a CPU with AVX2.
+  BLOOD_CPU: 'generic'
 
 jobs:
   linux:
     name: Linux x64
-    if: inputs.platform == 'all' || inputs.platform == 'linux'
+    if: github.event.label.name == 'blood-build' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -91,7 +96,7 @@ jobs:
 
   windows:
     name: Windows x64
-    if: inputs.platform == 'all' || inputs.platform == 'windows'
+    if: github.event.label.name == 'blood-build' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-2022
     env:
       LLVM_VERSION: '21.1.8'
@@ -190,7 +195,7 @@ jobs:
 
   android:
     name: Android arm64
-    if: inputs.platform == 'all' || inputs.platform == 'android'
+    if: github.event.label.name == 'blood-build' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository

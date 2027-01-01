@@ -7,7 +7,8 @@
   const waiting = new Map();
   const callbacks = new Map();
   const listeners = new Map();
-  let lastId = 0;
+  // Starts past the ids of any page before this one, so a late answer to that page finds nothing.
+  let lastId = Date.now() * 1000;
 
   const base64 = (bytes) => {
     let text = "";

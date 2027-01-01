@@ -175,3 +175,8 @@ void dr_unescape(char *s) {
     }
     *out = 0;
 }
+
+#ifndef __ANDROID__
+// Picked paths are the real files here.
+int32_t dr_picked_written(const uint8_t *path, size_t len) { (void)path; (void)len; return 1; }
+#endif

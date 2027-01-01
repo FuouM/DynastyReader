@@ -62,7 +62,7 @@ fn work(root: dr.Root) needs { Sys, dr.Host, dr.Db, dr.Queue, dr.Imports, dr.Pic
 /// The data folder: `DSREADER_DATA_DIR`, or `.data` beside the program.
 fn data_root(program: str) -> dr.Root needs { std.sys.Env } {
     let given = (std.sys.Env.var("DSREADER_DATA_DIR") ?? "").trim()
-    dr.Root { dir: if given.is_empty() { std.path.join(std.path.parent(program) ?? ".", ".data") } else { given } }
+    dr.Root { dir: if given.is_empty() { dr.join_path(dr.parent_of(program) ?? ".", ".data") } else { given } }
 }
 
 /// The file a person starts. Inside an AppImage, the image rather than what it unpacks to.
@@ -76,31 +76,43 @@ fn serve(root: dr.Root, devtools: bool) -> i32 needs { Sys, dr.Host, dr.Db, dr.Q
         let tasks = std.Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         tasks.push_linear(fork { dr.work_queue(root) })
         for _ in 0..WORKERS { tasks.push_linear(fork { work(root) }) }
-        let code = Sys.run(std.bytes.of_str(std.path.join(root.dir, "window.txt")), if devtools { 1 } else { 0 })
+        let code = Sys.run(std.bytes.of_str(dr.join_path(root.dir, "window.txt")), if devtools { 1 } else { 0 })
         dr.Queue.stop()
         std.Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
         code
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { std.sys.Host, Sys } {
-        let program = program_file()
-        let root = data_root(program)
-        let devtools = (std.sys.Env.var("DR_DEVTOOLS") ?? "") == "1"
-        let code: i32 = try {
-            dr.prepare_root(root)?
-            provide { NativeHost(root, program), dr.Db.Live(root), dr.Queue.Live, dr.Imports.Live, dr.Picked.Live, std.tasks.PoolTasks } {
-                dr.Host.log(.Info, "DynastyReader ${dr.VERSION} (Blood): data folder = ${root.dir}")
-                dr.clean_old_program()
-                serve(root, devtools)
-            }
-        } catch {
-            dr.Fail { msg } => {
-                std.sys.Stdio.eprintln("DynastyReader could not start: $msg")
-                1
-            }
+/// Opens the data folder and runs the window until it closes. `program` is empty where the system
+/// installs apps, since there is no file to update there.
+fn start(root: dr.Root, program: str, devtools: bool) -> i32 needs { Sys, std.sys.Fs, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+    try {
+        dr.prepare_root(root)?
+        provide { NativeHost(root, program), dr.Db.Live(root), dr.Queue.Live, dr.Imports.Live, dr.Picked.Live } {
+            dr.Host.log(.Info, "DynastyReader ${dr.VERSION} (Blood): data folder = ${root.dir}")
+            dr.clean_old_program()
+            serve(root, devtools)
         }
-        code.to_u8()
+    } catch {
+        dr.Fail { msg } => {
+            std.sys.Stdio.eprintln("DynastyReader could not start: $msg")
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.sys.Host, Sys, std.tasks.PoolTasks } {
+        let program = program_file()
+        let devtools = (std.sys.Env.var("DR_DEVTOOLS") ?? "") == "1"
+        start(data_root(program), program, devtools).to_u8()
+    }
+}
+
+/// Android's way in, from `native/host_android.c`. Returns when the app stops.
+@export("dr_android_main")
+pub fn android_main(root: [u8]) -> i32 {
+    provide { std.sys.Host, Sys, std.tasks.PoolTasks } {
+        start(dr.Root { dir: std.text.from_utf8_lossy(root) }, "", false)
     }
 }

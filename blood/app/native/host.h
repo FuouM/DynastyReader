@@ -59,6 +59,8 @@ int32_t dr_open(const uint8_t *target, size_t len);
 // of the picked paths, each ended by a NUL, or -1.
 int64_t dr_pick(uint32_t flags, const uint8_t *title, size_t title_len, const uint8_t *name, size_t name_len,
     const uint8_t *filters, size_t filters_len, uint8_t *out, size_t cap);
+// A file picked for saving now holds its bytes. Android moves them to the chosen document.
+int32_t dr_picked_written(const uint8_t *path, size_t len);
 // The clipboard's text length, or -1. Call again with room for it.
 int64_t dr_clip_read(uint8_t *out, size_t cap);
 int32_t dr_clip_write(const uint8_t *text, size_t len);
