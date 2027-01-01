@@ -125,7 +125,7 @@ fn measure(path: str) -> (u64, u64) needs { std.sys.Fs } {
     while (try todo.pop()) is .Ok(dir) {
         let entries = std.sys.Fs.list(dir) catch { _ => continue }
         for e in entries {
-            let child = std.path.join(dir, e.name)
+            let child = join_path(dir, e.name)
             match e.kind {
                 .Dir => todo.push(child)
                 .File => {

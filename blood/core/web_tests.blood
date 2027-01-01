@@ -1,0 +1,104 @@
+namespace dr
+
+const RELEASE: str = "https://github.com/FuouM/DynastyReader/releases/download/v9.0.0/DynastyReader"
+
+fn release_json(tag: str) -> Vec<u8> {
+    std.bytes.of_str("{\"tag_name\":\"$tag\",\"body\":\"notes\",\"assets\":[{\"name\":\"a.exe\",\"browser_download_url\":\"$RELEASE.exe\",\"size\":5},{\"name\":\"a.AppImage\",\"browser_download_url\":\"$RELEASE.AppImage\",\"size\":8},{\"name\":\"a.apk\"}]}")
+}
+
+test "a redirect is followed five times and no more" {
+    provide { FakeHost } {
+        for i in 0..6u64 { FakeCtl.page("https://a.example/$i", 302, [], "${i + 1}") }
+        FakeCtl.page("https://a.example/6", 200, b"end", "")
+        assert (try http_get(get_req("https://a.example/0", 1000))) is .Err(Fail { msg: "too many redirects (>5)" })
+        assert http_get(get_req("https://a.example/1", 1000))?.contains("end")
+    }
+}
+
+test "a redirect cannot lead anywhere the first address could not" {
+    provide { FakeHost } {
+        for bad in ["http://localhost/", "file:///etc/passwd", "http://10.0.0.1/", "http://[::1]/", "//127.0.0.1/x", "https://sneaky.example/", "http://2130706433/"] {
+            FakeCtl.page("https://a.example/to/$bad", 307, [], bad)
+            assert (try http_get(get_req("https://a.example/to/$bad", 1000))) is .Err(_)
+        }
+        // Nothing was sent to any of them.
+        for a in FakeCtl.asked() { assert a.starts_with("GET https://a.example/") }
+    }
+}
+
+test "a form turns into a plain request when it is sent elsewhere" {
+    provide { FakeHost } {
+        FakeCtl.page("https://a.example/form", 302, [], "/done")
+        FakeCtl.page("https://a.example/keep", 307, [], "/done")
+        FakeCtl.page("https://a.example/done", 200, [], "")
+        for path in ["form", "keep"] {
+            let _ = http_get(HttpReq { method: "post", url: "https://a.example/$path", headers: [], body: .Some("x"), timeout_ms: 1000 })?
+        }
+        assert FakeCtl.asked() == ["POST https://a.example/form", "GET https://a.example/done", "POST https://a.example/keep", "POST https://a.example/done"]
+        assert (try http_get(HttpReq { method: "PUT", url: "https://a.example/done", headers: [], body: .None, timeout_ms: 1000 })) is .Err(_)
+    }
+}
+
+test "an answer that never ends is cut off" {
+    provide { FakeHost } {
+        FakeCtl.page("https://a.example/big", 200, Vec.filled(2 * 1024 * 1024 + 1, 65), "")
+        FakeCtl.page("https://a.example/full", 200, Vec.filled(2 * 1024 * 1024, 65), "")
+        assert (try http_get(get_req("https://a.example/big", 1000))) is .Err(_)
+        assert (try http_get(get_req("https://a.example/full", 1000))) is .Ok(_)
+    }
+}
+
+test "a failed download leaves no file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-web")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { FakeHost, Meter.Off } {
+            FakeCtl.page("https://a.example/x", 200, b"12345", "")
+            let out = join_path(t.path(), "x")
+            assert (try save_body(send(get_req("https://a.example/x", 1000))?, out, 4, "t")) is .Err(_)
+            assert files_in(t.path()).is_empty()
+            assert save_body(send(get_req("https://a.example/x", 1000))?, out, 5, "t")? == 5
+            assert files_in(t.path()) == ["x"]
+        }
+    }
+}
+
+test "only newer versions are offered" {
+    for (latest, now) in [("v0.10.1", "0.10.0"), ("1.0.0", "0.99.99"), (" v0.11.0 ", "v0.10.0"), ("0.10.10", "0.10.9")] { assert is_newer(latest, now) }
+    for (latest, now) in [("0.10.0", "0.10.0"), ("v0.9.9", "0.10.0"), ("1.0.0-rc.1", "1.0.0"), ("", "0.1.0"), ("latest", "0.1.0"), ("1.0.0", "x")] { assert !is_newer(latest, now) }
+}
+
+@target(os: "linux")
+test "an update is checked, swapped in and started" {
+    for bad in [
+        "http://github.com/FuouM/DynastyReader/releases/download/v1/a.AppImage", "https://github.com/Other/DynastyReader/releases/download/v1/a.AppImage",
+        "https://github.com.evil.example/FuouM/DynastyReader/releases/download/v1/a.AppImage", "$RELEASE.exe", "$RELEASE.AppImage.sh", "",
+    ] { assert (try check_update_url(bad)) is .Err(_) }
+    check_update_url("$RELEASE.AppImage")?
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-update")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let program = fixture(t.path(), "DynastyReader.AppImage", b"running")?
+        provide { FakeHost } {
+            FakeCtl.page(RELEASE_API, 200, release_json("v9.0.0"), "")
+            // Without a program of its own, as on Android, there is nothing to swap.
+            assert check_for_updates()?.contains("\"has_update\":false") && (try install_update("$RELEASE.AppImage")) is .Err(_)
+            FakeCtl.program(program)
+            let info = std.json.Value.parse(check_for_updates()?) ?? .Null
+            assert text_at(info, "latest_version") == "9.0.0" && text_at(info, "download_url") == "$RELEASE.AppImage" && n_at(info, "asset_size") == 8
+
+            FakeCtl.page("$RELEASE.AppImage", 302, [], "https://objects.example/file")
+            FakeCtl.once("https://objects.example/file", 404)
+            assert (try install_update("$RELEASE.AppImage")) is .Err(_)
+            FakeCtl.page("https://objects.example/file", 200, b"\x7fELFnew", "")
+            FakeCtl.page("${RELEASE}2.AppImage", 200, b"<html>not it</html>", "")
+            assert (try install_update("${RELEASE}2.AppImage")) is .Err(_)
+            assert files_in(t.path()) == ["DynastyReader.AppImage"] && std.sys.Fs.read(program)? == b"running" && FakeCtl.restarts().is_empty()
+
+            install_update("$RELEASE.AppImage")?
+            assert std.sys.Fs.read(program)? == b"\x7fELFnew" && std.sys.Fs.read("$program.old")? == b"running" && FakeCtl.restarts() == [program.clone()]
+            clean_old_program()
+            assert files_in(t.path()) == ["DynastyReader.AppImage"]
+        }
+    }
+}

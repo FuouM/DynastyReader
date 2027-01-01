@@ -114,7 +114,7 @@ struct BackupResult { backup_path: str, absolute_path: str, size_bytes: u64 }
 fn db_backup(root: Root, name: str) -> Reply needs { Db, std.sys.Clock } fails { Fail } {
     let file = check_db_name(name)?
     let backup = "$file.backup.${now_ms()}.db"
-    let path = std.path.join(root.dir, backup)
+    let path = join_path(root.dir, backup)
     let size = Db.copy_to(name, path)?
     Reply.Json(std.json.encode(BackupResult { backup_path: backup, absolute_path: path, size_bytes: size }))
 }
@@ -159,7 +159,7 @@ fn open_link(url: str) needs { Host } fails { Fail } {
 struct LogsDir { absolute_path: str }
 
 fn open_logs(root: Root) -> Reply needs { Host, std.sys.Fs } fails { Fail } {
-    let dir = std.path.join(root.dir, "logs")
+    let dir = join_path(root.dir, "logs")
     make_dirs(root, dir)?
     Host.open_dir(dir)?
     Reply.Json(std.json.encode(LogsDir { absolute_path: dir }))
@@ -191,7 +191,7 @@ fn pick_open(a: Args) -> Reply needs { Host } fails { Fail } {
 fn pick_save(a: Args) -> Reply needs { Host } fails { Fail } {
     let none = std.json.Value.Null
     let o = if a.v.get_view("options") is .Some(x) { x.to_owned() } else { none }
-    let name = std.path.file_name(text_at(o, "defaultPath")) ?? ""
+    let name = name_of(text_at(o, "defaultPath")) ?? ""
     let got = Host.pick(.Save { title: text_at(o, "title"), name, filters: filters_of(o) })?
     if got.is_empty() { null() } else { Reply.Json(std.json.encode(got[0])) }
 }

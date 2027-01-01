@@ -29,7 +29,7 @@ test "a backup restores what it saved" {
         let t = std.r#test.TempDir.with_prefix("dr-restore")?
         defer std.r#test.TempDir.close_quiet(move t)
         let root = Root { dir: t.path().clone() }
-        let saved = std.path.join(root.dir, "saved.db")
+        let saved = join_path(root.dir, "saved.db")
         provide { Db.Live(root) } {
             let _ = Db.run(.Page, MAIN_DB, "CREATE TABLE t(a)", [])?
             let _ = Db.run(.Page, MAIN_DB, "INSERT INTO t VALUES(1)", [])?

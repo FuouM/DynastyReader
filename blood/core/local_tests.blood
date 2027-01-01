@@ -1,0 +1,264 @@
+namespace dr
+
+/// An entry for `zip_of`. `says` is the size the directory claims, or `0` for the true one.
+struct Part { name: str, data: Vec<u8>, method: u32 = 0, flags: u32 = 0, says: u64 = 0 }
+
+fn zip_of(parts: Vec<Part>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let dir = std.bytes.Bytes.new()
+    for p in parts {
+        let packed = if p.method == 8 { std.compress.deflate.deflate(p.data) } else { p.data.clone() }
+        let size = if p.says == 0 { p.data.len() } else { p.says }
+        let at = out.len()
+        for head in [true, false] {
+            let b = std.bytes.Bytes.new()
+            b.push_u32_le(if head { 0x0403_4b50 } else { 0x0201_4b50 })
+            if !head { b.push_u16_le(20) }
+            b.push_u16_le(20)
+            b.push_u16_le(p.flags.to_u16())
+            b.push_u16_le(p.method.to_u16())
+            b.push_u32_le(0)
+            b.push_u32_le(std.hash.crc32(p.data))
+            b.push_u32_le(packed.len().to_u32())
+            b.push_u32_le(size.to_u32())
+            b.push_u16_le(p.name.len().to_u16())
+            b.push_u16_le(0)
+            if !head {
+                b.push_u16_le(0)
+                b.push_u16_le(0)
+                b.push_u16_le(0)
+                b.push_u32_le(0)
+                b.push_u32_le(at.to_u32())
+            }
+            b.push_str(p.name)
+            if head {
+                b.push_bytes(packed)
+                out.push_bytes(b)
+            } else {
+                dir.push_bytes(b)
+            }
+        }
+    }
+    let start = out.len()
+    out.push_bytes(dir)
+    out.push_u32_le(0x0605_4b50)
+    out.push_u32_le(0)
+    out.push_u16_le(parts.len().to_u16())
+    out.push_u16_le(parts.len().to_u16())
+    out.push_u32_le(dir.len().to_u32())
+    out.push_u32_le(start.to_u32())
+    out.push_u16_le(0)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn png_bytes(w: u32) -> Vec<u8> fails { Fail } { image.png_encode(sample(w, 40)) catch { _ => fail Fail { msg: "the sample did not encode" } } }
+
+fn fixture(dir: str, name: str, bytes: Vec<u8>) -> str needs { std.sys.Fs } fails { Fail } {
+    let path = join_path(dir, name)
+    std.sys.Fs.write_atomic(path, bytes) catch { e => fail io_fail("failed writing a fixture", e) }
+    path
+}
+
+fn meta_of(title: str) -> LocalMeta { LocalMeta { title: title.clone(), author: .Some("Me") } }
+
+/// The page's other tables that hold something about a chapter.
+fn reader_tables() needs { Db } fails { Fail } {
+    page_tables()?
+    for name in ["reading_progress", "reading_history", "bookmarks"] { let _ = Db.run(.Page, MAIN_DB, "CREATE TABLE $name (chapter_permalink TEXT NOT NULL, page_index INTEGER)", [])? }
+}
+
+fn rows(sql: str) -> u64 needs { Db } fails { Fail } { Db.query(.Backend, MAIN_DB, sql, [])?.rows.len() }
+
+fn why<T>(r: Result<T, Fail>) -> str { match r { .Ok(_) => "", .Err(f) => f.msg.clone() } }
+
+/// Folders of series that exist, in order.
+fn series_dirs(root: Root) -> Vec<str> needs { std.sys.Fs } { files_in(join_path(root.dir, "local")) }
+
+test "an archive is scanned and imported in reading order" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-cbz")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: join_path(t.path(), "data") }
+        prepare_root(root)?
+        provide { Db.Live(root), Imports.Live, FakeHost } {
+            reader_tables()?
+            let parts: Vec<Part> = []
+            for ch in ["02 - Second", "10 - Last", "01 - First"] { for p in [10u32, 1, 2] { parts.push(Part { name: "Manga/$ch/page_$p.PNG", data: png_bytes(20 + p)?, method: if p == 1 { 8 } else { 0 } }) } }
+            for skip in ["Manga/ComicInfo.xml", "__MACOSX/Manga/a.png", "Manga/.hidden.png", "Manga/01 - First/", "Thumbs.db"] { parts.push(Part { name: skip.clone(), data: [] }) }
+            let path = fixture(t.path(), "My Manga.cbz", zip_of(parts))?
+
+            let scan = std.json.Value.parse(scan_archive(path)?) ?? .Null
+            assert text_at(scan, "file_name") == "My Manga.cbz" && text_at(scan, "series_title") == "My Manga" && n_at(scan, "total_pages") == 9
+            let list = scan.get("chapters")?
+            assert text_at(list.at(0)?, "title") == "First" && text_at(list.at(1)?, "title") == "Second" && text_at(list.at(2)?, "title") == "Last"
+            assert list.at(0)?.get("files")?.encode() == "[\"Manga/01 - First/page_1.PNG\",\"Manga/01 - First/page_2.PNG\",\"Manga/01 - First/page_10.PNG\"]"
+
+            assert import_archive(root, path, meta_of("My Manga"))? == "local:my-manga"
+            let dir = join_path(root.dir, "local/my-manga")
+            assert files_in(join_path(dir, "chapters")) == ["first", "last", "second"]
+            assert files_in(join_path(dir, "chapters/first")) == ["chapter.json", "p000.png", "p001.png", "p002.png"]
+            assert std.sys.Fs.read(join_path(dir, "chapters/first/p000.png"))? == png_bytes(21)?
+            assert std.sys.Fs.read(join_path(dir, "chapters/first/p002.png"))? == png_bytes(30)?
+            assert image.decode(std.sys.Fs.read(join_path(dir, "cover.webp"))?, image.Caps.default())?.w == 21
+            assert rows("SELECT 1 FROM cached_pages")? == 9 && rows("SELECT 1 FROM local_series WHERE chapter_count = 3 AND total_pages = 9 AND author = 'Me'")? == 1
+            let phases: Vec<str> = []
+            for e in FakeCtl.events() { if !phases.contains(e) { phases.push(e.clone()) } }
+            assert phases.len() == 4 && phases[3].ends_with("\"phase\":\"done\"}")
+            // The same title again lands beside the first.
+            assert import_archive(root, path, meta_of("My Manga"))? == "local:my-manga-2"
+        }
+    }
+}
+
+test "names in an archive cannot choose where a page goes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-cbz")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: join_path(t.path(), "data") }
+        prepare_root(root)?
+        provide { Db.Live(root), Imports.Live, FakeHost } {
+            reader_tables()?
+            let px = png_bytes(8)?
+            let path = fixture(t.path(), "evil.zip", zip_of([
+                Part { name: "../../escape.png", data: px.clone() }, Part { name: "/abs.png", data: px.clone() }, Part { name: "up\\..\\win.png", data: px.clone() }, Part { name: "../up/../../x.png", data: px.clone() },
+            ]))?
+            let link = import_archive(root, path, meta_of("../../Evil"))?
+            assert link == "local:evil" && series_dirs(root) == ["evil"]
+            assert files_in(t.path()) == ["data", "evil.zip"]
+            assert rows("SELECT 1 FROM cached_pages")? == 4
+            assert rows("SELECT 1 FROM cached_pages WHERE file_path LIKE '%/data/local/evil/chapters/%' AND file_path NOT LIKE '%..%'")? == 4
+        }
+    }
+}
+
+test "archives that are broken, locked or too large are refused and leave nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-cbz")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: join_path(t.path(), "data") }
+        prepare_root(root)?
+        provide { Db.Live(root), Imports.Live, FakeHost } {
+            reader_tables()?
+            let px = png_bytes(8)?
+            let good = Part { name: "a.png", data: px.clone() }
+            let first = good.clone()
+            for (what, second) in [
+                ("password", Part { name: "b.png", data: px.clone(), flags: 1 }),
+                ("method 12", Part { name: "b.png", data: px.clone(), method: 12 }),
+                ("size limit", Part { name: "b.png", data: px.clone(), says: 3_000_000_000 }),
+                ("damaged", Part { name: "b.png", data: px.clone(), method: 8, says: 5 }),
+                ("damaged", Part { name: "b.png", data: px.clone(), says: 5 }),
+            ] {
+                let path = fixture(t.path(), "bad.zip", zip_of([first.clone(), second.clone()]))?
+                // The list of pages reads fine. Only the page itself does not.
+                assert scan_archive(path)?.contains("b.png")
+                let said = why(try import_archive(root, path, meta_of("Bad")))
+                assert said.contains(what)
+                assert series_dirs(root).is_empty() && rows("SELECT 1 FROM cached_metadata")? == 0
+            }
+            let whole = zip_of([good, Part { name: "b.png", data: px.clone(), method: 8 }])
+            let flipped = whole.clone()
+            flipped[60] = flipped[60] ^ 0xff
+            assert why(try import_archive(root, fixture(t.path(), "flip.zip", flipped)?, meta_of("Bad"))).contains("damaged")
+            for cut in [0u64, 10, 21, whole.len() / 2, whole.len() - 1] {
+                let part: Vec<u8> = []
+                for b in whole.view_of()[0..cut] { part.push(b) }
+                assert (try scan_archive(fixture(t.path(), "cut.zip", part)?)) is .Err(_)
+            }
+            assert (try scan_archive(fixture(t.path(), "text.zip", zip_of([Part { name: "a.txt", data: px.clone() }]))?)) is .Err(Fail { msg: "no images found in archive" })
+            assert (try scan_archive(join_path(t.path(), "none.zip"))) is .Err(_)
+
+            let many: Vec<Part> = []
+            for i in 0..MAX_ENTRIES { many.push(Part { name: "$i.txt", data: [] }) }
+            many[0].name = "a.png"
+            assert (try scan_archive(fixture(t.path(), "most.zip", zip_of(many))?)) is .Ok(_)
+            many.push(Part { name: "b.png", data: [] })
+            assert why(try scan_archive(fixture(t.path(), "many.zip", zip_of(many))?)) == "archive has 2001 entries (max 2000)"
+            assert series_dirs(root).is_empty()
+        }
+    }
+}
+
+test "names that are not UTF-8 still import" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-cbz")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: join_path(t.path(), "data") }
+        prepare_root(root)?
+        provide { Db.Live(root), Imports.Live, FakeHost } {
+            reader_tables()?
+            // Shift-JIS for a two-letter Japanese name, written over a name as long.
+            let raw = zip_of([Part { name: "@@@@1.png", data: png_bytes(8)? }])
+            let sjis: [u8; 4] = [0x96, 0x9f, 0x89, 0xe6]
+            for i in 0..raw.len() - 4 { if raw[i] == '@' && raw[i + 3] == '@' { for k in 0..4u64 { raw[i + k] = sjis[k] } } }
+            assert import_archive(root, fixture(t.path(), "jp.zip", raw)?, meta_of("\u{3086}\u{308a}"))?.starts_with("local:series-")
+            assert rows("SELECT 1 FROM cached_pages")? == 1
+        }
+    }
+}
+
+test "a folder imports, and its series can be edited and deleted" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-folder")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: join_path(t.path(), "data") }
+        prepare_root(root)?
+        provide { Db.Live(root), Imports.Live, FakeHost } {
+            reader_tables()?
+            let dir = join_path(t.path(), "Loose")
+            std.sys.Fs.make_dir_all(join_path(dir, "sub.png"))?
+            for n in [10u32, 2, 1] { let _ = fixture(dir, "p$n.png", png_bytes(30 + n)?)? }
+            let _ = fixture(dir, "notes.txt", b"x")?
+            assert scan_folder(dir)? == "{\"folder_name\":\"Loose\",\"series_title\":\"Loose\",\"page_count\":3,\"files\":[\"p1.png\",\"p2.png\",\"p10.png\"]}"
+            assert (try import_folder(root, dir, FolderMeta { title: "  ", chapter_title: "" })) is .Err(_)
+            assert (try scan_folder(join_path(t.path(), "none"))) is .Err(_)
+            assert import_folder(root, dir, FolderMeta { title: " Manga ", chapter_title: "" })? == "local:manga"
+            assert import_folder(root, dir, FolderMeta { title: "Manga", chapter_title: "Two", cover_path: .Some(join_path(dir, "p10.png")) })? == "local:manga-2"
+            // The pictures someone picked stay where they were.
+            assert files_in(dir) == ["notes.txt", "p1.png", "p2.png", "p10.png", "sub.png"]
+            assert files_in(join_path(root.dir, "local/manga/chapters/chapter-1")) == ["chapter.json", "p000.png", "p001.png", "p002.png"]
+            assert image.decode(std.sys.Fs.read(join_path(root.dir, "local/manga-2/cover.webp"))?, image.Caps.default())?.w == 40
+
+            update_series(root, "local:manga", UpdateMeta { title: "Renamed", description: .Some("d"), new_cover_path: .Some(join_path(dir, "p2.png")) })?
+            assert rows("SELECT 1 FROM local_series WHERE permalink = 'local:manga' AND title = 'Renamed' AND author IS NULL AND description = 'd'")? == 1
+            assert rows("SELECT 1 FROM cached_metadata WHERE cache_key = 'series:local:manga' AND json_extract(json_payload, '$.name') = 'Renamed'")? == 1
+            assert image.decode(std.sys.Fs.read(join_path(root.dir, "local/manga/cover.webp"))?, image.Caps.default())?.w == 32
+            assert (try update_series(root, "local:manga", UpdateMeta { title: "x", new_cover_path: .Some(join_path(dir, "notes.txt")) })) is .Err(_)
+            assert (try update_series(root, "local:../x", UpdateMeta { title: "x" })) is .Err(_)
+
+            for c in ["local:manga-chapter-1", "local:manga-2-two"] { for table in ["reading_progress", "reading_history", "bookmarks"] { let _ = Db.run(.Page, MAIN_DB, "INSERT INTO $table VALUES(?1, 0)", [txt(c)])? } }
+            for bad in ["local:", "local:.", "local:..", "local:a/b", "local:a\\b", "series"] { assert (try delete_series(root, bad)) is .Err(_) }
+            delete_series(root, "local:manga")?
+            // Its neighbour, whose name starts the same, keeps everything.
+            assert series_dirs(root) == ["manga-2"]
+            for table in ["cached_pages", "reading_progress", "reading_history", "bookmarks"] {
+                assert rows("SELECT 1 FROM $table WHERE chapter_permalink = 'local:manga-chapter-1'")? == 0
+                assert rows("SELECT 1 FROM $table WHERE chapter_permalink = 'local:manga-2-two'")? > 0
+            }
+            assert rows("SELECT 1 FROM local_series")? == 1 && rows("SELECT 1 FROM cached_metadata WHERE cache_key LIKE '%local:manga'")? == 0
+            assert rows("SELECT 1 FROM cached_metadata")? == 4
+        }
+    }
+}
+
+test "the MangaDex database an early build left behind is moved into place" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-legacy")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: join_path(t.path(), "a/data") }
+        prepare_root(root)?
+        assert is_dir(root.dir)
+        let _ = fixture(root.dir, "mangadex", b"old")?
+        let _ = fixture(root.dir, "mangadex-wal", b"wal")?
+        prepare_root(root)?
+        assert files_in(root.dir) == ["mangadex.db", "mangadex.db-wal"] && std.sys.Fs.read(join_path(root.dir, MDX_DB))? == b"old"
+        // A newer database wins over a leftover.
+        let _ = fixture(root.dir, "mangadex", b"older")?
+        prepare_root(root)?
+        assert files_in(root.dir) == ["mangadex.db", "mangadex.db-wal"] && std.sys.Fs.read(join_path(root.dir, MDX_DB))? == b"old"
+        // The folder of today stays.
+        std.sys.Fs.make_dir_all(join_path(root.dir, "mangadex/pages"))?
+        prepare_root(root)?
+        assert is_dir(join_path(root.dir, "mangadex/pages"))
+    }
+}

@@ -191,7 +191,7 @@ fn on_slot(mut s: Slot, path: str, who: Who, job: Job) -> Option<Out> needs { st
 fn db_path_of(root: Root, name: str) -> (str, bool) fails { Fail } {
     let file = check_db_name(name)?
     if file != MAIN_DB && file != MDX_DB { fail Fail { msg: "unknown database '$file'" } }
-    (std.path.join(root.dir, file), file == MAIN_DB)
+    (join_path(root.dir, file), file == MAIN_DB)
 }
 
 fn run_job(m: std.sync.Mutex<Slots>, root: Root, who: Who, name: str, job: Job) -> Out needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {

@@ -120,8 +120,8 @@ pub fn is_success(status: u32) -> bool { status >= 200 && status < 300 }
 fn temp_beside(target: str, tag: str) -> str needs { std.sys.Random } {
     let n: u64 = 0
     for b in std.sys.Random.bytes(7) ?? [0u8] { n = n * 256 + b.to_u64() }
-    let dir = std.path.parent(target) ?? ""
-    std.path.join(dir, ".tmp-$tag-$n")
+    let dir = parent_of(target) ?? ""
+    join_path(dir, ".tmp-$tag-$n")
 }
 
 /// Hears a download's running total, and may stop it by failing.
@@ -191,7 +191,7 @@ struct DownloadResult { written_to: str, size_bytes: u64, absolute_path: str }
 pub fn http_download(root: Root, url: str, output: str, timeout_ms: u64) -> str needs { Host, std.sys.Fs, std.sys.Random } fails { Fail } {
     let target = resolve_in_root(root, output)?
     if is_protected(root, target)? { fail Fail { msg: "cannot write to protected database or system path" } }
-    make_dirs(root, std.path.parent(target) ?? root.dir)?
+    make_dirs(root, parent_of(target) ?? root.dir)?
     let head = send(get_req(url, timeout_ms))?
     if !is_success(head.status) {
         Host.http_close(head.id)

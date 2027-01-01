@@ -64,11 +64,11 @@ pub fn resolve_in_root(root: Root, raw: str) -> str needs { std.sys.Fs } fails {
     if raw.is_empty() { return root.dir.clone() }
     let cut = after_prefix(raw)
     for seg in segments(raw[cut..raw.len()]) { check_segment(seg)? }
-    let target = if std.path.is_abs(raw) {
+    let target = if std.path.is_abs_in(std.path.host_flavor(), raw) {
         raw.clone()
     } else {
         if cut > 0 || is_sep(raw.byte(0)) { fail Fail { msg: "path escapes data directory" } }
-        std.path.join(root.dir, raw)
+        join_path(root.dir, raw)
     }
     let real_root = std.sys.Fs.resolve(root.dir) catch { e => fail io_fail("failed to canonicalize path", e) }
     let real = std.sys.Fs.resolve(target) catch { e => fail io_fail("failed to canonicalize path", e) }
@@ -86,11 +86,11 @@ pub fn is_protected(root: Root, target: str) -> bool needs { std.sys.Fs } fails 
     let real_root = std.sys.Fs.resolve(root.dir) catch { e => fail io_fail("failed to canonicalize path", e) }
     let real = std.sys.Fs.resolve(target) catch { e => fail io_fail("failed to canonicalize path", e) }
     if real == real_root { return true }
-    let name = std.text.ascii_lower_str(std.path.file_name(target) ?? "")
+    let name = std.text.ascii_lower_str(name_of(target) ?? "")
     for suffix in DB_SUFFIXES { if name.ends_with(suffix) { return true } }
-    let parent = std.path.parent(real) ?? ""
+    let parent = parent_of(real) ?? ""
     if parent != real_root { return false }
-    let top = std.text.ascii_lower_str(std.path.file_name(real) ?? "")
+    let top = std.text.ascii_lower_str(name_of(real) ?? "")
     top == "pages" || top == "local" || top == "logs"
 }
 
@@ -117,7 +117,7 @@ pub fn make_dirs(root: Root, dir: str) needs { std.sys.Fs } fails { Fail } {
             if is_protected(root, cur)? { fail Fail { msg: "cannot remove protected blocking path component: $cur" } }
             std.sys.Fs.remove(cur) catch { e => fail io_fail("failed removing blocking file", e) }
         }
-        let up = std.path.parent(cur) ?? ""
+        let up = parent_of(cur) ?? ""
         if up == cur { break }
         cur = move up
     }
@@ -127,12 +127,23 @@ pub fn make_dirs(root: Root, dir: str) needs { std.sys.Fs } fails { Fail } {
 /// Make the data root, and move aside what early builds left where `mangadex/` belongs now.
 pub fn prepare_root(root: Root) needs { std.sys.Fs } fails { Fail } {
     std.sys.Fs.make_dir_all(root.dir) catch { e => fail io_fail("failed to create data directory", e) }
-    let legacy = std.path.join(root.dir, "mangadex")
+    let legacy = join_path(root.dir, "mangadex")
     if !is_file(legacy) { return }
-    let keep = !is_file(std.path.join(root.dir, MDX_DB))
+    let keep = !is_file(join_path(root.dir, MDX_DB))
     for tail in ["", "-wal", "-shm"] {
         let from = "$legacy$tail"
         if !is_file(from) { continue }
-        if keep { let _ = try std.sys.Fs.rename(from, std.path.join(root.dir, "$MDX_DB$tail")) } else { let _ = try std.sys.Fs.remove(from) }
+        if keep { let _ = try std.sys.Fs.rename(from, join_path(root.dir, "$MDX_DB$tail")) } else { let _ = try std.sys.Fs.remove(from) }
     }
 }
+
+// `std.path.join` and its neighbours split on `/` alone, on every system. These follow the
+// system the program runs on.
+
+pub fn join_path(base: str, child: str) -> str { std.path.join_in(std.path.host_flavor(), base, child) }
+
+pub fn parent_of(path: str) -> Option<str> { try std.path.parent_in(std.path.host_flavor(), path) }
+
+pub fn name_of(path: str) -> Option<str> { try std.path.file_name_in(std.path.host_flavor(), path) }
+
+pub fn extension_of(path: str) -> Option<str> { try std.path.extension_in(std.path.host_flavor(), path) }

@@ -68,7 +68,7 @@ fn read_image_file(path: str, cap: u64) -> std.bytes.Bytes needs { std.sys.Fs } 
     std.sys.Fs.read_regular_bounded(path, cap) catch { e => fail io_fail("Failed to open source", e) }
 }
 
-fn lower_ext(path: str) -> str { std.text.ascii_lower_str(std.path.extension(path) ?? "") }
+fn lower_ext(path: str) -> str { std.text.ascii_lower_str(extension_of(path) ?? "") }
 
 fn convert(root: Root, source: str, target: str, quality: u32, max_dimension: u32, max_bytes: u64) -> str needs { std.sys.Fs } fails { Fail } {
     let src = resolve_in_root(root, source)?
@@ -77,7 +77,7 @@ fn convert(root: Root, source: str, target: str, quality: u32, max_dimension: u3
     if !is_file(src) { fail Fail { msg: "Source file not found: $source" } }
     let ext = lower_ext(dst)
     if ext.is_empty() { fail Fail { msg: "Target path has no file extension" } }
-    make_dirs(root, std.path.parent(dst) ?? root.dir)?
+    make_dirs(root, parent_of(dst) ?? root.dir)?
     let img = fit_within(decode_within(read_image_file(src, MAX_SOURCE_BYTES)?, MAX_SOURCE_DIMENSION, MAX_SOURCE_DIMENSION)?, max_dimension)?
     let bytes = encode_as(img, ext, quality)?
     // Too big: size falls with the pixel count, so one resize lands close. Halve if it did not.

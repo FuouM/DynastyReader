@@ -411,7 +411,7 @@ fn download_chapter(root: Root, req: DownloadRequest) -> (u64, u64) needs { Host
         let url = absolute(urls[i])
         let n = "${i + 1}"
         while n.len() < 4 { n = "0$n" }
-        let target = std.path.join(dir, "page_$n.${url_ext(url)}")
+        let target = join_path(dir, "page_$n.${url_ext(url)}")
         let have = exists_at(target, 1)
         let size = if have.0 { have.1 } else { page_with_retries(url, target, "page ${i + 1}/$total of ${req.chapter_permalink}")? }
         done += 1

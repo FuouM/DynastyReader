@@ -56,10 +56,10 @@ test "commands on files, pictures and the database" {
             let c = ask(root, "ephemeralConvertImages", "{\"conversions\":[[\"covers/c.png\",\"covers/c.webp\"],[\"covers/no.png\",\"covers/x.webp\"]],\"maxDimension\":300,\"maxBytes\":20000}")?
             let list = c.get_view("converted") ?? std.json.Value.Null
             assert list.len() == 2 && text_at(list.at(0)?, "error") == "" && text_at(list.at(1)?, "error") != ""
-            let made = image.decode(std.sys.Fs.read(std.path.join(root.dir, "covers/c.webp"))?, image.Caps.default())?
+            let made = image.decode(std.sys.Fs.read(join_path(root.dir, "covers/c.webp"))?, image.Caps.default())?
             assert made.w == 300 && made.h == 100
 
-            std.sys.write_text(std.path.join(root.dir, "covers/bad.webp"), "not an image")?
+            std.sys.write_text(join_path(root.dir, "covers/bad.webp"), "not an image")?
             let ids = handle(root, "verifyFileIntegrityBatch", "{\"items\":[{\"id\":\"a\",\"path\":\"covers/c.webp\"},{\"id\":\"b\",\"path\":\"covers/bad.webp\"},{\"id\":\"c\",\"path\":\"covers/none\"}]}", [])?
             let v = json_of(ids)
             assert (v.at(0)?.get("is_valid")?).as_bool() ?? false
