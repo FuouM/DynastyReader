@@ -1,0 +1,133 @@
+/// The functions in `native/host.h`.
+namespace app
+
+shareable extern service Sys {
+    fn run(state: [u8], devtools: i32) -> i32 = "dr_run";
+    fn next(mut ticket: u64, mut kind: u32) -> i64 = "dr_next";
+    fn take(ticket: u64, mut out: [u8]) = "dr_take";
+    fn hold(data: [u8]) -> u64 = "dr_hold";
+    fn post(js: [u8]) = "dr_post";
+    fn asset_done(ticket: u64, status: u32, mime: [u8], data: [u8]) = "dr_asset_done";
+    fn error(mut out: [u8]) -> i64 = "dr_error";
+    fn http_open(method: [u8], url: [u8], headers: [u8], body: [u8], timeout_ms: u64, mut status: u32, mut length: i64, mut meta: [u8], mut meta_len: u64) -> u64 = "dr_http_open";
+    fn http_read(id: u64, mut out: [u8]) -> i64 = "dr_http_read";
+    fn http_close(id: u64) = "dr_http_close";
+    fn open(target: [u8]) -> i32 = "dr_open";
+    fn pick(flags: u32, title: [u8], name: [u8], filters: [u8], mut out: [u8]) -> i64 = "dr_pick";
+    fn picked_written(path: [u8]) -> i32 = "dr_picked_written";
+    fn clip_read(mut out: [u8]) -> i64 = "dr_clip_read";
+    fn clip_write(text: [u8]) -> i32 = "dr_clip_write";
+    fn restart(path: [u8]) -> i32 = "dr_restart";
+    fn set_executable(path: [u8]) = "dr_set_executable";
+}
+
+const MESSAGE: u32 = 1
+const ASSET: u32 = 2
+
+fn last_error(what: str) -> dr.Fail needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(512, 0)
+    let n = Sys.error(mut buf)
+    let text = std.text.from_utf8_lossy(buf.view_of()[0..std.num.clamp(n, 0, 512).to_u64()])
+    dr.Fail { msg: if text.is_empty() { what.clone() } else { "$what: $text" } }
+}
+
+fn bytes_of(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+/// Lines of `log` go to the terminal and `logs/dynasty-reader.log`.
+fn log_line(file: std.os.Fd, level: dr.LogLevel, text: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let when = std.time.format_rfc3339(std.sys.Clock.wall())
+    let name = match level { .Trace => "TRACE", .Debug => "DEBUG", .Info => "INFO", .Warn => "WARN", .Error => "ERROR" }
+    let line = "[$when][$name] $text\n"
+    std.sys.Stdio.eprintln(line.trim())
+    let _ = try std.sys.Fs.write_all(file, line)
+}
+
+const LOG_KEEP_BYTES: u64 = 1024 * 1024
+
+fn open_log(root: dr.Root) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = dr.join_path(root.dir, "logs")
+    std.sys.Fs.make_dir_all(dir)?
+    let path = dr.join_path(dir, "dynasty-reader.log")
+    if dr.stat_at(path) is .Some(st) { if st.len > LOG_KEEP_BYTES { std.sys.Fs.remove(path)? } }
+    std.sys.Fs.open(path, .Append)?
+}
+
+fn open_log_or_say(root: dr.Root) -> std.os.Fd needs { std.sys.Fs } fails { dr.Fail } {
+    open_log(root) catch { e => fail dr.io_fail("failed to open the log", e) }
+}
+
+/// JSON is also JavaScript, so a reply is a script that calls the bridge.
+fn emit_script(event: str, payload: str) -> str { "__dr.emit(${std.json.encode(event)},$payload)" }
+
+layer NativeHost(root: dr.Root, program: str): dr.Host needs { Sys, std.sys.Fs, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { dr.Fail } {
+    let file: std.os.Fd = open_log_or_say(root)?
+    defer std.sys.Fs.close_quiet(move file)
+
+    fn emit(event: str, payload: str) { Sys.post(bytes_of(emit_script(event, payload))) }
+    fn log(level: dr.LogLevel, text: str) { log_line(file, level, text) }
+    fn lookup(name: str) -> Vec<str> fails { dr.Fail } {
+        std.sys.Dns.resolve(name) catch { _ => fail dr.Fail { msg: "could not find host '$name'" } }
+    }
+    fn http_open(req: dr.HttpReq) -> dr.HttpHead fails { dr.Fail } {
+        let lines = ""
+        for h in req.headers { lines.push("${h.name}: ${h.value}\n") }
+        let (status, length, used): (u32, i64, u64) = (0, -1, 0)
+        let meta: Vec<u8> = Vec.filled(8192, 0)
+        let id = Sys.http_open(bytes_of(req.method), bytes_of(req.url), bytes_of(lines), bytes_of(req.body ?? ""), req.timeout_ms, mut status, mut length, mut meta, mut used)
+        if id == 0 { fail last_error("http request failed") }
+        let parts = std.text.from_utf8_lossy(meta.view_of()[0..used]).split("\n")
+        let etag = parts.get(0) ?? ""
+        let to = parts.get(1) ?? ""
+        dr.HttpHead {
+            id, status
+            etag: if etag.is_empty() { .None } else { .Some(etag) }
+            location: if to.is_empty() { .None } else { .Some(to) }
+            length: if length >= 0 { .Some(length.to_u64()) } else { .None }
+        }
+    }
+    fn http_read(id: u64, mut into: std.bytes.Bytes) -> u64 fails { dr.Fail } {
+        let part: Vec<u8> = Vec.filled(65_536, 0)
+        let n = Sys.http_read(id, mut part)
+        if n < 0 { fail last_error("failed reading response body") }
+        into.push_bytes(part.view_of()[0..n.to_u64()])
+        n.to_u64()
+    }
+    fn http_close(id: u64) { Sys.http_close(id) }
+    fn open_url(url: str) fails { dr.Fail } { if Sys.open(bytes_of(url)) == 0 { fail last_error("failed to open url") } }
+    fn open_dir(path: str) fails { dr.Fail } { if Sys.open(bytes_of(path)) == 0 { fail last_error("failed to open the folder") } }
+    fn pick(what: dr.Pick) -> Vec<str> fails { dr.Fail } {
+        let (flags, title, name, filters): (u32, str, str, Vec<dr.PickFilter>) = match what {
+            .Open { title, directory, multiple, filters } => ((if directory { 2 } else { 0 }) + (if multiple { 4 } else { 0 }), title.clone(), "", filters.clone())
+            .Save { title, name, filters } => (1, title.clone(), name.clone(), filters.clone())
+        }
+        let lines = ""
+        for f in filters { lines.push("${f.name}\t${std.text.join(f.extensions, ",")}\n") }
+        let out: Vec<u8> = Vec.filled(262_144, 0)
+        let n = Sys.pick(flags, bytes_of(title), bytes_of(name), bytes_of(lines), mut out)
+        if n < 0 { fail last_error("the file dialog failed") }
+        let paths: Vec<str> = []
+        for p in std.text.from_utf8_lossy(out.view_of()[0..n.to_u64()]).split("\0") { if !p.is_empty() { paths.push(p.clone()) } }
+        paths
+    }
+    fn read_clipboard() -> str fails { dr.Fail } {
+        let out: Vec<u8> = Vec.filled(65_536, 0)
+        let n = Sys.clip_read(mut out)
+        if n > out.len().to_i64() {
+            out = Vec.filled(n.to_u64(), 0)
+            n = Sys.clip_read(mut out)
+        }
+        if n < 0 { fail last_error("the clipboard cannot be read") }
+        std.text.from_utf8_lossy(out.view_of()[0..std.num.min(n.to_u64(), out.len())])
+    }
+    fn write_clipboard(text: str) fails { dr.Fail } { if Sys.clip_write(bytes_of(text)) == 0 { fail last_error("the clipboard cannot be written") } }
+    fn write_picked(path: str, bytes: Vec<u8>) fails { dr.Fail } {
+        std.sys.Fs.write_atomic(path, bytes) catch { e => fail dr.io_fail("failed writing the file", e) }
+        if Sys.picked_written(bytes_of(path)) == 0 { fail last_error("failed writing the file") }
+    }
+    fn program_path() -> Option<str> { if program.is_empty() { .None } else { .Some(program.clone()) } }
+    fn restart_as(path: str) fails { dr.Fail } {
+        if Sys.restart(bytes_of(path)) == 0 { fail last_error("failed to launch updated binary") }
+        std.sys.Process.exit(0)
+    }
+    fn set_executable(path: str) { Sys.set_executable(bytes_of(path)) }
+}

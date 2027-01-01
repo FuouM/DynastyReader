@@ -1,0 +1,492 @@
+/// The download queue: one chapter at a time, one page at a time, with a polite gap between
+/// chapters. Rows live in `download_queue`; the page hears progress as events.
+namespace dr
+
+const FETCH_TIMEOUT_MS: u64 = 30_000
+const MAX_CHAPTER_JSON: u64 = 4 * 1024 * 1024
+const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024
+const RETRY_WAITS_MS: [i64; 2] = [500, 1500]
+const CHAPTER_GAP_MS: i64 = 1500
+/// How often a paused or waiting download looks again.
+const POLL_MS: i64 = 100
+
+@derive(std.Json)
+pub struct DownloadRequest { series_permalink: str, series_title: str, chapter_permalink: str, chapter_title: str, chapter_index: u64 }
+
+/// When downloads may run, as the page's settings say.
+@derive(Eq, Show)
+pub struct Constraints {
+    wifi_only: bool = false
+    metered: bool = false
+    schedule_enabled: bool = false
+    /// `HH:mm`, local time.
+    schedule_start: str = ""
+    schedule_end: str = ""
+    /// Minutes east of UTC.
+    tz_offset_minutes: i64 = 0
+}
+
+struct QueueState { paused: bool, rules: Constraints, active: str, cancel_active: bool }
+
+/// Requests to the worker, and the signals it watches.
+pub shareable service Queue {
+    fn wake();
+    /// Wait for a wake. `false` when `ms` passed first.
+    fn wait(ms: u64) -> bool;
+    /// End the worker. Every later wait returns at once.
+    fn stop();
+    fn is_stopped() -> bool;
+    fn set_paused(on: bool);
+    fn is_paused() -> bool;
+    fn set_rules(rules: Constraints);
+    fn rules() -> Constraints;
+    fn start_chapter(permalink: str);
+    fn cancel(permalink: str);
+    fn is_cancelled() -> bool;
+}
+
+fn drop_bell(move bell: std.sync.Channel<u8>) { std.sync.Channel.release(move bell) }
+
+pub layer Queue.Live: Queue {
+    let state: std.sync.Mutex<QueueState> = std.sync.Mutex.new(QueueState { paused: false, rules: Constraints {}, active: "", cancel_active: false })
+    let bell: std.sync.Channel<u8> = std.sync.Channel.new(1)
+    let stopped: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    defer drop_bell(move bell)
+    fn wake() { let _ = bell.try_send(1) }
+    fn wait(ms: u64) -> bool { stopped.load(.SeqCst) || bell.recv_timeout(ms * 1_000_000) is .Ok(_) }
+    fn stop() {
+        stopped.store(true, .SeqCst)
+        let _ = bell.try_send(1)
+    }
+    fn is_stopped() -> bool { stopped.load(.SeqCst) }
+    fn set_paused(on: bool) { state.with() { mut s => s.paused = on } }
+    fn is_paused() -> bool { state.with() { mut s => s.paused } }
+    fn set_rules(rules: Constraints) { state.with() { mut s => s.rules = rules.clone() } }
+    fn rules() -> Constraints { state.with() { mut s => s.rules.clone() } }
+    fn start_chapter(permalink: str) {
+        state.with() { mut s =>
+            s.active = permalink.clone()
+            s.cancel_active = false
+        }
+    }
+    fn cancel(permalink: str) { state.with() { mut s => if s.active == permalink { s.cancel_active = true } } }
+    fn is_cancelled() -> bool { stopped.load(.SeqCst) || state.with() { mut s => s.cancel_active } }
+}
+
+const QUEUE_TABLE: str = "CREATE TABLE IF NOT EXISTS download_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, series_permalink TEXT NOT NULL, series_title TEXT NOT NULL, chapter_permalink TEXT NOT NULL UNIQUE, chapter_title TEXT NOT NULL, chapter_index INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', progress INTEGER NOT NULL DEFAULT 0, total_pages INTEGER NOT NULL DEFAULT 0, error_msg TEXT, queued_at INTEGER NOT NULL, completed_at INTEGER)"
+
+fn ensure_table() needs { Db } fails { Fail } { let _ = Db.run(.Backend, MAIN_DB, QUEUE_TABLE, [])? }
+
+/// Bookkeeping that must not stop a download when it fails.
+fn note(sql: str, params: Vec<bsqlite.OwnedVal>) needs { Db, Host } {
+    if (try Db.run(.Backend, MAIN_DB, sql, params)) is .Err(f) { Host.log(.Warn, "download queue: ${f.msg}") }
+}
+
+// ---- Commands ----
+
+@derive(std.Json)
+struct Enqueued { queued_count: u64, already_queued_count: u64 }
+
+pub fn enqueue(chapters: Vec<DownloadRequest>) -> str needs { Db, Queue, std.sys.Clock } fails { Fail } {
+    ensure_table()?
+    let now = now_ms()
+    let stmts: Vec<Stmt> = []
+    for c in chapters {
+        stmts.push(Stmt {
+            sql: "INSERT OR IGNORE INTO download_queue (series_permalink, series_title, chapter_permalink, chapter_title, chapter_index, status, queued_at) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)"
+            params: [txt(c.series_permalink), txt(c.series_title), txt(c.chapter_permalink), txt(c.chapter_title), uint(c.chapter_index), int(now)]
+        })
+        // A new row is pending, so this only reaches one that had finished or failed.
+        stmts.push(Stmt {
+            sql: "UPDATE download_queue SET status = 'pending', error_msg = NULL, progress = 0, queued_at = ?1 WHERE chapter_permalink = ?2 AND status IN ('failed', 'done')"
+            params: [int(now), txt(c.chapter_permalink)]
+        })
+    }
+    let changed: Vec<i64> = if stmts.is_empty() { [] } else { Db.batch(.Backend, MAIN_DB, stmts)? }
+    let queued: u64 = 0
+    for i in 0..chapters.len() { if changed[i * 2] + changed[i * 2 + 1] > 0 { queued += 1 } }
+    Queue.wake()
+    std.json.encode(Enqueued { queued_count: queued, already_queued_count: chapters.len() - queued })
+}
+
+pub fn pause() needs { Queue } { Queue.set_paused(true) }
+
+pub fn resume() needs { Queue } {
+    Queue.set_paused(false)
+    Queue.wake()
+}
+
+pub fn cancel(permalink: str) needs { Db, Host, Queue } {
+    Queue.cancel(permalink)
+    note("UPDATE download_queue SET status = 'failed', error_msg = 'cancelled' WHERE chapter_permalink = ?1 AND status = 'pending'", [txt(permalink)])
+}
+
+pub fn retry_chapter(permalink: str) needs { Db, Queue, std.sys.Clock } fails { Fail } {
+    let n = Db.run(.Backend, MAIN_DB, "UPDATE download_queue SET status = 'pending', error_msg = NULL, queued_at = ?1 WHERE chapter_permalink = ?2 AND status = 'failed'", [int(now_ms()), txt(permalink)])?
+    if n == 0 { fail Fail { msg: "chapter is not in a failed state" } }
+    resume()
+}
+
+/// Chapters without a series share one group, written as an empty name or `_singles`.
+fn series_filter(permalink: str) -> str {
+    if permalink.is_empty() || permalink == "_singles" { "series_permalink IN ('', '_singles', ?1)" } else { "series_permalink = ?1" }
+}
+
+pub fn retry_failed(series: str) needs { Db, Queue, std.sys.Clock } fails { Fail } {
+    let _ = Db.run(.Backend, MAIN_DB, "UPDATE download_queue SET status = 'pending', error_msg = NULL, queued_at = ?2 WHERE ${series_filter(series)} AND status = 'failed'", [txt(series), int(now_ms())])?
+    resume()
+}
+
+pub fn clear_completed(series: str) needs { Db } fails { Fail } {
+    let _ = Db.run(.Backend, MAIN_DB, "DELETE FROM download_queue WHERE ${series_filter(series)} AND status IN ('done', 'failed')", [txt(series)])?
+}
+
+pub fn set_constraints(rules: Constraints) needs { Queue } {
+    Queue.set_rules(rules)
+    Queue.wake()
+}
+
+@derive(std.Json)
+struct QueueItem {
+    series_permalink: str, series_title: str, chapter_permalink: str, chapter_title: str, chapter_index: i64,
+    status: str, progress: i64, total_pages: i64, error_msg: Option<str>, queued_at: i64, completed_at: Option<i64>,
+}
+
+@derive(std.Json)
+struct QueueList { items: Vec<QueueItem>, paused: bool }
+
+pub fn list_queue() -> str needs { Db, Queue } fails { Fail } {
+    ensure_table()?
+    let t = Db.query(.Backend, MAIN_DB, "SELECT series_permalink, series_title, chapter_permalink, chapter_title, chapter_index, status, progress, total_pages, error_msg, queued_at, completed_at FROM download_queue ORDER BY queued_at ASC, id ASC", [])?
+    let items: Vec<QueueItem> = []
+    let waiting = false
+    for r in 0..t.rows.len() {
+        let status = cell_txt(t, r, 5)
+        if status == "pending" || status == "downloading" { waiting = true }
+        items.push(QueueItem {
+            series_permalink: cell_txt(t, r, 0), series_title: cell_txt(t, r, 1), chapter_permalink: cell_txt(t, r, 2), chapter_title: cell_txt(t, r, 3),
+            chapter_index: cell_int(t, r, 4), status, progress: cell_int(t, r, 6), total_pages: cell_int(t, r, 7),
+            error_msg: if t.rows[r][8] is .Null { .None } else { .Some(cell_txt(t, r, 8)) },
+            queued_at: cell_int(t, r, 9), completed_at: if t.rows[r][10] is .Int(n) { .Some(n) } else { .None },
+        })
+    }
+    if waiting && !Queue.is_paused() { Queue.wake() }
+    std.json.encode(QueueList { items, paused: Queue.is_paused() })
+}
+
+// ---- Rules ----
+
+/// Minutes since midnight in `HH:mm`.
+pub fn parse_hhmm(s: str) -> Option<u64> {
+    let colon: Option<u64> = try s.find(":")
+    let .Some(i) = colon else { return .None }
+    let (left, right) = (s[0..i].clone(), s[i + 1..s.len()].clone())
+    let h: Option<u64> = try std.num.parse_u64(left.trim())
+    let m: Option<u64> = try std.num.parse_u64(right.trim())
+    if h is .Some(hours) && m is .Some(mins) && hours < 24 && mins < 60 { .Some(hours * 60 + mins) } else { .None }
+}
+
+pub fn local_minutes(epoch_ms: i64, tz_offset_minutes: i64) -> u64 {
+    let mins = (epoch_ms / 60_000 + tz_offset_minutes) % 1440
+    (if mins < 0 { mins + 1440 } else { mins }).to_u64()
+}
+
+/// Whether `rules` keep the next chapter from starting at `minute` of the day.
+pub fn is_blocked(rules: Constraints, minute: u64) -> bool {
+    if rules.wifi_only && rules.metered { return true }
+    if !rules.schedule_enabled { return false }
+    let .Some(start) = parse_hhmm(rules.schedule_start) else { return false }
+    let .Some(end) = parse_hhmm(rules.schedule_end) else { return false }
+    // An empty window would block downloads for good.
+    if start == end { return false }
+    !(if start < end { minute >= start && minute < end } else { minute >= start || minute < end })
+}
+
+/// One folder name from a permalink.
+pub fn safe_segment(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        let n: u32 = c
+        let b: u8 = if n < 128 { n.to_u8() } else { 0 }
+        if is_alnum(b) || b == '-' { out.push_byte(b) } else { out.push_byte('_') }
+    }
+    if out.is_empty() { "_" } else if is_reserved_name(out) { "_$out" } else { out }
+}
+
+fn without_mdx(s: str) -> str { if s.starts_with("mdx:") { s[4..s.len()].clone() } else { s.clone() } }
+
+/// Where a chapter's pages go, from the data root.
+pub fn pages_dir(req: DownloadRequest) -> str {
+    let mdx = req.chapter_permalink.starts_with("mdx:")
+    let base = if mdx { "mangadex/pages" } else { "pages" }
+    let series = if req.series_permalink.is_empty() { "_singles" } else { safe_segment(if mdx { without_mdx(req.series_permalink) } else { req.series_permalink.clone() }) }
+    "$base/$series/${safe_segment(if mdx { without_mdx(req.chapter_permalink) } else { req.chapter_permalink.clone() })}"
+}
+
+// ---- Worker ----
+
+@derive(std.Json)
+struct Progress { chapter_permalink: str, series_permalink: str, pages_done: u64, total_pages: u64, bytes_done: u64, last_page_bytes: u64, status: str }
+
+fn tell(req: DownloadRequest, done: u64, total: u64, bytes: u64, last: u64, status: str) needs { Host } {
+    Host.emit("download://progress", std.json.encode(Progress {
+        chapter_permalink: req.chapter_permalink.clone(), series_permalink: req.series_permalink.clone(),
+        pages_done: done, total_pages: total, bytes_done: bytes, last_page_bytes: last, status: status.clone(),
+    }))
+}
+
+const CANCELLED: str = "cancelled"
+/// A page stopped by a pause starts again once downloads resume.
+const PAUSED: str = "paused"
+
+fn stop_if_told() needs { Queue } fails { Fail } {
+    if Queue.is_cancelled() { fail Fail { msg: CANCELLED.clone() } }
+}
+
+/// Stops a page in flight when its chapter is cancelled or downloads pause.
+layer Meter.Watch: Meter needs { Queue } {
+    fn part(_total: u64) fails { Fail } {
+        stop_if_told()?
+        if Queue.is_paused() { fail Fail { msg: PAUSED.clone() } }
+    }
+}
+
+/// Hold while paused.
+fn wait_while_paused() needs { Queue, std.sys.Clock } fails { Fail } {
+    while Queue.is_paused() {
+        stop_if_told()?
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+    stop_if_told()?
+}
+
+fn nap(ms: i64) needs { Queue, std.sys.Clock } fails { Fail } {
+    let left = ms
+    while left > 0 {
+        stop_if_told()?
+        std.sys.Clock.sleep(std.time.millis(std.num.min(left, POLL_MS)))
+        left -= POLL_MS
+    }
+}
+
+fn fetch_json(url: str, what: str) -> std.bytes.Bytes needs { Host } fails { Fail } {
+    let head = send(get_req(url, FETCH_TIMEOUT_MS)) catch { f => fail Fail { msg: "fetch $what failed: ${f.msg}" } }
+    if !is_success(head.status) {
+        Host.http_close(head.id)
+        fail Fail { msg: "fetch $what status ${head.status}" }
+    }
+    read_capped(head, MAX_CHAPTER_JSON)?
+}
+
+fn text_at(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { if x.as_str() is .Some(s) { return s } }
+    ""
+}
+
+fn mdx_urls(chapter: str) -> Vec<str> needs { Host } fails { Fail } {
+    let raw = fetch_json("https://api.mangadex.org/at-home/server/$chapter", "mangadex at-home")?
+    let v = std.json.Value.parse_bytes(raw) catch { _ => fail Fail { msg: "parse at-home: the answer is not JSON" } }
+    let base = text_at(v, "baseUrl")
+    let none = std.json.Value.Null
+    let c = if v.get_view("chapter") is .Some(x) { x.to_owned() } else { none }
+    let hash = text_at(c, "hash")
+    if base.is_empty() || hash.is_empty() { fail Fail { msg: "missing MangaDex at-home base URL or chapter hash" } }
+    let out: Vec<str> = []
+    for (key, mode) in [("dataSaver", "data-saver"), ("data", "data")] {
+        let .Some(list) = c.get_view(key) else { continue }
+        if !list.is_array() { continue }
+        for i in 0..list.len() { if list.at_view(i) is .Some(f) { if f.as_str() is .Some(name) { out.push("$base/$mode/$hash/$name") } } }
+        break
+    }
+    out
+}
+
+fn dynasty_urls(chapter: str) -> Vec<str> needs { Host, Db, std.sys.Clock } fails { Fail } {
+    let raw = fetch_json("https://dynasty-scans.com/chapters/$chapter.json", "chapter")?
+    let v = std.json.Value.parse_bytes(raw) catch { _ => fail Fail { msg: "parse chapter: the answer is not JSON" } }
+    note(META_SQL, [txt("chapter:$chapter"), txt("chapter"), txt(std.text.from_utf8_lossy(raw)), int(now_ms())])
+    let out: Vec<str> = []
+    if v.get_view("pages") is .Some(pages) {
+        for i in 0..(if pages.is_array() { pages.len() } else { 0 }) { if pages.at_view(i) is .Some(p) { out.push(text_at(p, "url")) } }
+    }
+    out
+}
+
+fn absolute(url: str) -> str {
+    if url.starts_with("http://") || url.starts_with("https://") { url.clone() } else if url.starts_with("/") { "https://dynasty-scans.com$url" } else { "https://dynasty-scans.com/$url" }
+}
+
+fn url_ext(url: str) -> str {
+    let q: u64 = url.find("?") ?? url.len()
+    let path = url[0..q].clone()
+    let ext = page_ext(path)
+    for e in IMAGE_EXTS { if e == ext { return ext } }
+    "webp"
+}
+
+@derive(std.Json)
+struct Delivery { url: str, success: bool, bytes: u64, duration: u64, cached: bool }
+
+/// MangaDex asks clients to report how each volunteer server did. A failed report is dropped.
+fn report(url: str, ok: bool, bytes: u64, started: u64) needs { Host, std.sys.Clock } {
+    if !url.contains("mangadex.network") { return }
+    let body = std.json.encode(Delivery { url: url.clone(), success: ok, bytes, duration: (std.sys.Clock.now() - started) / 1_000_000, cached: false })
+    let req = HttpReq { method: "POST", url: "https://api.mangadex.network/report", headers: [Header { name: "Content-Type", value: "application/json" }], body: .Some(body), timeout_ms: 5_000 }
+    if (try send(req)) is .Ok(head) { Host.http_close(head.id) }
+}
+
+fn fetch_page(url: str, target: str) -> u64 needs { Host, Queue, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {
+    let started = std.sys.Clock.now()
+    let got: Result<u64, Fail> = try fetch_page_once(url, target)
+    match got {
+        .Ok(n) => {
+            report(url, true, n, started)
+            n
+        }
+        .Err(f) => {
+            if f.msg != PAUSED && f.msg != CANCELLED { report(url, false, 0, started) }
+            fail f
+        }
+    }
+}
+
+fn fetch_page_once(url: str, target: str) -> u64 needs { Host, Queue, std.sys.Fs, std.sys.Random } fails { Fail } {
+    let head = send(get_req(url, FETCH_TIMEOUT_MS))?
+    if !is_success(head.status) {
+        Host.http_close(head.id)
+        fail Fail { msg: "http status ${head.status}" }
+    }
+    provide { Meter.Watch } { save_body(head, target, MAX_PAGE_BYTES, "download")? }
+}
+
+fn page_with_retries(url: str, target: str, label: str) -> u64 needs { Host, Queue, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {
+    let tries: u64 = 0
+    while true {
+        match try fetch_page(url, target) {
+            .Ok(n) => return n
+            .Err(f) => {
+                if f.msg == PAUSED {
+                    wait_while_paused()?
+                    continue
+                }
+                if f.msg == CANCELLED || tries >= RETRY_WAITS_MS.len() { fail f }
+                Host.log(.Warn, "$label failed (${f.msg}); retrying in ${RETRY_WAITS_MS[tries]}ms")
+                nap(RETRY_WAITS_MS[tries])?
+                tries += 1
+            }
+        }
+    }
+    fail Fail { msg: CANCELLED.clone() }
+}
+
+fn record_page(req: DownloadRequest, index: u64, path: str, size: u64, done: u64) needs { Db, Host, std.sys.Clock } {
+    if req.chapter_permalink.starts_with("mdx:") {
+        let sql = "INSERT OR REPLACE INTO cached_pages (chapter_id, page_index, file_path, size_bytes, cached_at) VALUES (?1, ?2, ?3, ?4, ?5)"
+        let params: Vec<bsqlite.OwnedVal> = [txt(without_mdx(req.chapter_permalink)), uint(index), txt(path), uint(size), int(now_ms())]
+        if (try Db.run(.Backend, MDX_DB, sql, params)) is .Err(f) { Host.log(.Warn, "download queue: ${f.msg}") }
+    } else {
+        note(PAGE_SQL, [txt(req.chapter_permalink), uint(index), txt(path), uint(size), int(now_ms())])
+    }
+    note("UPDATE download_queue SET progress = ?1 WHERE chapter_permalink = ?2", [uint(done), txt(req.chapter_permalink)])
+}
+
+/// Fetch every page `req` is missing. Returns how many are there and how many there should be.
+fn download_chapter(root: Root, req: DownloadRequest) -> (u64, u64) needs { Host, Db, Queue, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Fail } {
+    let urls = if req.chapter_permalink.starts_with("mdx:") { mdx_urls(without_mdx(req.chapter_permalink))? } else { dynasty_urls(req.chapter_permalink)? }
+    let total = urls.len()
+    if total == 0 { fail Fail { msg: "chapter has no pages" } }
+    note("UPDATE download_queue SET total_pages = ?1 WHERE chapter_permalink = ?2", [uint(total), txt(req.chapter_permalink)])
+    let dir = resolve_in_root(root, pages_dir(req))?
+    make_dirs(root, dir)?
+    let (done, bytes): (u64, u64) = (0, 0)
+    for i in 0..total {
+        stop_if_told()?
+        wait_while_paused()?
+        // The site lists some missing pages without an address. They count as handled.
+        if urls[i].is_empty() {
+            done += 1
+            note("UPDATE download_queue SET progress = ?1 WHERE chapter_permalink = ?2", [uint(done), txt(req.chapter_permalink)])
+            continue
+        }
+        let url = absolute(urls[i])
+        let n = "${i + 1}"
+        while n.len() < 4 { n = "0$n" }
+        let target = join_path(dir, "page_$n.${url_ext(url)}")
+        let have = exists_at(target, 1)
+        let size = if have.0 { have.1 } else { page_with_retries(url, target, "page ${i + 1}/$total of ${req.chapter_permalink}")? }
+        done += 1
+        bytes += size
+        record_page(req, i, target, size, done)
+        tell(req, done, total, bytes, size, "downloading")
+    }
+    (done, total)
+}
+
+/// Forget a cancelled chapter's pages, so queueing it again starts clean.
+fn drop_partial(root: Root, req: DownloadRequest) needs { Db, Host, std.sys.Fs } {
+    note("UPDATE download_queue SET status = 'failed', error_msg = 'cancelled' WHERE chapter_permalink = ?1", [txt(req.chapter_permalink)])
+    if req.chapter_permalink.starts_with("mdx:") {
+        let _ = try Db.run(.Backend, MDX_DB, "DELETE FROM cached_pages WHERE chapter_id = ?1", [txt(without_mdx(req.chapter_permalink))])
+    } else {
+        note("DELETE FROM cached_pages WHERE chapter_permalink = ?1", [txt(req.chapter_permalink)])
+    }
+    if (try resolve_in_root(root, pages_dir(req))) is .Ok(dir) { if is_dir(dir) { let _ = try std.sys.Fs.remove_tree(dir) } }
+}
+
+fn next_pending() -> Option<DownloadRequest> needs { Db } {
+    let got: Option<Table> = try Db.query(.Backend, MAIN_DB, "SELECT series_permalink, series_title, chapter_permalink, chapter_title, chapter_index FROM download_queue WHERE status = 'pending' ORDER BY queued_at ASC, id ASC LIMIT 1", [])
+    let .Some(t) = got else { return .None }
+    if t.rows.is_empty() { return .None }
+    .Some(DownloadRequest {
+        series_permalink: cell_txt(t, 0, 0), series_title: cell_txt(t, 0, 1), chapter_permalink: cell_txt(t, 0, 2),
+        chapter_title: cell_txt(t, 0, 3), chapter_index: std.num.max(cell_int(t, 0, 4), 0).to_u64(),
+    })
+}
+
+fn run_chapter(root: Root, req: DownloadRequest) needs { Host, Db, Queue, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    Queue.start_chapter(req.chapter_permalink)
+    note("UPDATE download_queue SET status = 'downloading', progress = 0, total_pages = 0 WHERE chapter_permalink = ?1", [txt(req.chapter_permalink)])
+    match try download_chapter(root, req) {
+        .Ok(r) => {
+            let (done, total) = r
+            note("UPDATE download_queue SET status = 'done', progress = ?1, total_pages = ?2, completed_at = ?3, error_msg = NULL WHERE chapter_permalink = ?4", [uint(done), uint(total), int(now_ms()), txt(req.chapter_permalink)])
+            tell(req, done, total, 0, 0, "done")
+        }
+        .Err(f) => {
+            // Closing the app is not a cancel: the row goes back in line for next time.
+            if Queue.is_stopped() {
+                note("UPDATE download_queue SET status = 'pending' WHERE chapter_permalink = ?1", [txt(req.chapter_permalink)])
+            } else if f.msg == CANCELLED {
+                drop_partial(root, req)
+                tell(req, 0, 0, 0, 0, "cancelled")
+            } else {
+                note("UPDATE download_queue SET status = 'failed', error_msg = ?1 WHERE chapter_permalink = ?2", [txt(f.msg), txt(req.chapter_permalink)])
+                tell(req, 0, 0, 0, 0, "failed")
+            }
+        }
+    }
+    Queue.start_chapter("")
+}
+
+/// Download until the app stops. It sleeps until the page first asks for something, so it never
+/// races the page's own database setup.
+pub fn work_queue(root: Root) needs { Host, Db, Queue, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    while !Queue.wait(60_000) {}
+    if Queue.is_stopped() { return }
+    if (try ensure_table()) is .Err(f) { Host.log(.Warn, "download queue: ${f.msg}") }
+    // Nothing is running yet, so a row marked so was cut off when the app last closed.
+    note("UPDATE download_queue SET status = 'pending' WHERE status = 'downloading'", [])
+    while !Queue.is_stopped() {
+        let rules = Queue.rules()
+        if Queue.is_paused() || is_blocked(rules, local_minutes(now_ms(), rules.tz_offset_minutes)) {
+            let _ = Queue.wait(60_000)
+            continue
+        }
+        let .Some(req) = next_pending() else {
+            let _ = Queue.wait(30_000)
+            continue
+        }
+        run_chapter(root, req)
+        let _ = try nap(CHAPTER_GAP_MS)
+    }
+}

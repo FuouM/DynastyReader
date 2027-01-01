@@ -1,0 +1,118 @@
+/// DynastyReader on Blood: one window, and workers that answer what its page asks.
+namespace app
+
+/// Commands that may run at once. Most wait on the network or the disk.
+const WORKERS: u64 = 8
+
+/// `id`, `command`, base64 bytes and JSON arguments, one per line. The arguments come last
+/// because JSON text never holds a raw line break but may be long.
+struct Message { id: str, cmd: str, body: Vec<u8>, args: str }
+
+fn read_message(text: str) -> Option<Message> {
+    let parts = std.text.splitn(text, "\n", 4)
+    if parts.len() != 4 { return .None }
+    // The id goes back inside a script, so it has to be a number.
+    let id: Option<u64> = try std.num.parse_u64(parts[0])
+    let .Some(n) = id else { return .None }
+    let body: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(parts[2]), .Standard)
+    let .Some(bytes) = body else { return .None }
+    .Some(Message { id: "$n", cmd: parts[1].clone(), body: bytes, args: parts[3].clone() })
+}
+
+/// Serves the page's commands.
+fn answer(root: dr.Root, text: str) needs { Sys, dr.Host, dr.Db, dr.Queue, dr.Imports, dr.Picked, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(m) = read_message(text) else { return }
+    let script = match try dr.handle(root, m.cmd, m.args, m.body) {
+        .Ok(r) => match r {
+            .Json(j) => "__dr.done(${m.id},true,$j)"
+            .Bytes(b) => "__dr.bytes(${m.id},${Sys.hold(b)})"
+        }
+        .Err(f) => "__dr.done(${m.id},false,${std.json.encode(f.msg)})"
+    }
+    Sys.post(std.bytes.of_str(script))
+}
+
+/// Serves a picture from the data folder by its path.
+fn answer_asset(root: dr.Root, ticket: u64, path: str) needs { Sys, std.sys.Fs } {
+    let got: Option<Vec<u8>> = try {
+        let target = dr.resolve_in_root(root, path)?
+        if dr.is_protected(root, target)? { fail dr.Fail { msg: "protected" } }
+        std.sys.Fs.read(target)?
+    }
+    if got is .Some(bytes) {
+        let mime = std.mime.sniff(bytes)
+        Sys.asset_done(ticket, 200, std.bytes.of_str(mime), bytes)
+    } else {
+        Sys.asset_done(ticket, 404, std.bytes.of_str("text/plain"), [])
+    }
+}
+
+fn work(root: dr.Root) needs { Sys, dr.Host, dr.Db, dr.Queue, dr.Imports, dr.Picked, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    while true {
+        let (ticket, kind): (u64, u32) = (0, 0)
+        let n = Sys.next(mut ticket, mut kind)
+        if n < 0 { return }
+        let raw: Vec<u8> = Vec.filled(n.to_u64(), 0)
+        Sys.take(ticket, mut raw)
+        let text = std.text.from_utf8_lossy(raw)
+        if kind == ASSET { answer_asset(root, ticket, text) } else { answer(root, text) }
+    }
+}
+
+/// The data folder: `DSREADER_DATA_DIR`, or `.data` beside the program.
+fn data_root(program: str) -> dr.Root needs { std.sys.Env } {
+    let given = (std.sys.Env.var("DSREADER_DATA_DIR") ?? "").trim()
+    dr.Root { dir: if given.is_empty() { dr.join_path(dr.parent_of(program) ?? ".", ".data") } else { given } }
+}
+
+/// The file a person starts. Inside an AppImage, the image rather than what it unpacks to.
+fn program_file() -> str needs { std.sys.Env, std.sys.Process } {
+    let image = std.sys.Env.var("APPIMAGE") ?? ""
+    if image.is_empty() { std.sys.Process.self_path() ?? "" } else { image }
+}
+
+fn serve(root: dr.Root, devtools: bool) -> i32 needs { Sys, dr.Host, dr.Db, dr.Queue, dr.Imports, dr.Picked, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    scope {
+        let tasks = std.Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        tasks.push_linear(fork { dr.work_queue(root) })
+        for _ in 0..WORKERS { tasks.push_linear(fork { work(root) }) }
+        let code = Sys.run(std.bytes.of_str(dr.join_path(root.dir, "window.txt")), if devtools { 1 } else { 0 })
+        dr.Queue.stop()
+        std.Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
+        code
+    }
+}
+
+/// Opens the data folder and runs the window until it closes. `program` is empty where the system
+/// installs apps, since there is no file to update there.
+fn start(root: dr.Root, program: str, devtools: bool) -> i32 needs { Sys, std.sys.Fs, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+    try {
+        dr.prepare_root(root)?
+        provide { NativeHost(root, program), dr.Db.Live(root), dr.Queue.Live, dr.Imports.Live, dr.Picked.Live } {
+            dr.Host.log(.Info, "DynastyReader ${dr.VERSION} (Blood): data folder = ${root.dir}")
+            dr.clean_old_program()
+            serve(root, devtools)
+        }
+    } catch {
+        dr.Fail { msg } => {
+            std.sys.Stdio.eprintln("DynastyReader could not start: $msg")
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.sys.Host, Sys, std.tasks.PoolTasks } {
+        let program = program_file()
+        let devtools = (std.sys.Env.var("DR_DEVTOOLS") ?? "") == "1"
+        start(data_root(program), program, devtools).to_u8()
+    }
+}
+
+/// Android's way in, from `native/host_android.c`. Returns when the app stops.
+@export("dr_android_main")
+pub fn android_main(root: [u8]) -> i32 {
+    provide { std.sys.Host, Sys, std.tasks.PoolTasks } {
+        start(dr.Root { dir: std.text.from_utf8_lossy(root) }, "", false)
+    }
+}

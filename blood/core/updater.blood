@@ -1,0 +1,117 @@
+/// In-app updates from the project's GitHub releases.
+namespace dr
+
+const RELEASE_API: str = "https://api.github.com/repos/FuouM/DynastyReader/releases/latest"
+const RELEASE_PREFIX: str = "https://github.com/FuouM/DynastyReader/releases/download/"
+const MAX_RELEASE_BODY: u64 = 2 * 1024 * 1024
+const MAX_UPDATE_BYTES: u64 = 256 * 1024 * 1024
+/// Programs are large, so the whole download gets ten minutes.
+const UPDATE_TIMEOUT_MS: u64 = 600_000
+
+fn without_v(tag: str) -> str {
+    let t = tag.trim()
+    if t.starts_with("v") { t[1..t.len()].clone() } else { t }
+}
+
+/// Whether `latest` comes after `current`. A tag that is not a version never does.
+pub fn is_newer(latest: str, current: str) -> bool {
+    let a: Option<semver.Version> = try semver.Version.parse(without_v(latest))
+    let b: Option<semver.Version> = try semver.Version.parse(without_v(current))
+    if a is .Some(x) && b is .Some(y) { std.Ord.cmp(x, y) is .Greater } else { false }
+}
+
+/// The kind of release file this system runs, or nothing where the system installs apps.
+fn program_ext() -> str {
+    match std.os.target() { .Windows => ".exe", .Linux => ".AppImage", _ => "" }
+}
+
+@derive(std.Json)
+struct UpdateInfo { has_update: bool, latest_version: str, current_version: str, release_notes: str, download_url: str, asset_size: u64 }
+
+pub fn check_for_updates() -> str needs { Host } fails { Fail } {
+    let req = get_req(RELEASE_API, DEFAULT_TIMEOUT_MS)
+    req.headers.push(Header { name: "Accept", value: "application/vnd.github.v3+json" })
+    let head = send(req) catch { f => fail Fail { msg: "failed to query GitHub releases: ${f.msg}" } }
+    if !is_success(head.status) {
+        Host.http_close(head.id)
+        fail Fail { msg: "GitHub API returned HTTP ${head.status}" }
+    }
+    let v = std.json.Value.parse_bytes(read_capped(head, MAX_RELEASE_BODY)?) catch { _ => fail Fail { msg: "failed to parse GitHub release response" } }
+    let info = UpdateInfo { has_update: false, latest_version: without_v(text_at(v, "tag_name")), current_version: VERSION.clone(), release_notes: text_at(v, "body"), download_url: "", asset_size: 0 }
+    // Where the system installs apps, such as Android, there is nothing to swap in.
+    let ext = if Host.program_path() is .Some(_) { program_ext() } else { "" }
+    if !ext.is_empty() && v.get_view("assets") is .Some(assets) && assets.is_array() {
+        for i in 0..assets.len() {
+            let .Some(a) = assets.at_view(i) else { continue }
+            if !text_at(a, "name").ends_with(ext) { continue }
+            info.download_url = text_at(a, "browser_download_url")
+            if a.get_view("size") is .Some(n) { info.asset_size = n.as_u64() ?? 0 }
+            break
+        }
+    }
+    info.has_update = is_newer(info.latest_version, VERSION) && !info.download_url.is_empty()
+    std.json.encode(info)
+}
+
+pub fn check_update_url(url: str) fails { Fail } {
+    if !url.starts_with(RELEASE_PREFIX) { fail Fail { msg: "Update download URL must originate from the official DynastyReader repository releases" } }
+    let ext = program_ext()
+    if ext.is_empty() || !url.ends_with(ext) { fail Fail { msg: "Update asset must have the expected extension ($ext)" } }
+}
+
+/// Whether the file starts as a program for this system does.
+fn check_program(path: str) needs { std.sys.Fs } fails { Fail } {
+    let fd = std.sys.Fs.open(path, .Read) catch { e => fail io_fail("cannot open update binary for validation", e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = read_part(fd, 0, 4) catch { _ => fail Fail { msg: "update binary too small or corrupted" } }
+    let good = if is_windows() { starts_at(head, 0, "MZ") } else { head.byte(0) == 0x7f && starts_at(head, 1, "ELF") }
+    if !good { fail Fail { msg: "update security verification failed: the download is not a program for this system" } }
+}
+
+@derive(std.Json)
+struct UpdateProgress { downloaded_bytes: u64, total_bytes: u64, percentage: f64 }
+
+layer Meter.Update(size: u64): Meter needs { Host } {
+    fn part(total: u64) {
+        let percentage = if size > 0 { total.to_f64() / size.to_f64() * 100.0 } else { 0.0 }
+        Host.emit("update-progress", std.json.encode(UpdateProgress { downloaded_bytes: total, total_bytes: size, percentage }))
+    }
+}
+
+/// Download the new program, swap it in and restart. A failed swap puts the old one back.
+pub fn install_update(url: str) needs { Host, std.sys.Fs, std.sys.Random } fails { Fail } {
+    let .Some(program) = Host.program_path() else {
+        fail Fail { msg: "In-app auto-update is not supported here. Please visit https://github.com/FuouM/DynastyReader/releases to download and install the latest version." }
+    }
+    check_update_url(url)?
+    Host.log(.Info, "Downloading update from: $url")
+    let head = send(get_req(url, UPDATE_TIMEOUT_MS)) catch { f => fail Fail { msg: "failed to start download: ${f.msg}" } }
+    if !is_success(head.status) {
+        Host.http_close(head.id)
+        fail Fail { msg: "download request failed with HTTP ${head.status}" }
+    }
+    let fresh = "$program.new"
+    let _ = provide { Meter.Update(head.length ?? 0) } { save_body(head, fresh, MAX_UPDATE_BYTES, "update")? }
+    check_program(fresh) catch {
+        f => {
+            let _ = try std.sys.Fs.remove(fresh)
+            fail f
+        }
+    }
+    Host.set_executable(fresh)
+    let old = "$program.old"
+    if is_file(old) { let _ = try std.sys.Fs.remove(old) }
+    std.sys.Fs.rename(program, old) catch { e => fail io_fail("failed to move the running program aside", e) }
+    std.sys.Fs.rename(fresh, program) catch {
+        e => {
+            if (try std.sys.Fs.rename(old, program)) is .Err(back) { Host.log(.Error, "update rollback also failed: $back") }
+            fail io_fail("failed to activate new executable", e)
+        }
+    }
+    Host.restart_as(program)?
+}
+
+/// Remove what an earlier update left beside the program.
+pub fn clean_old_program() needs { Host, std.sys.Fs } {
+    if Host.program_path() is .Some(p) { if is_file("$p.old") { let _ = try std.sys.Fs.remove("$p.old") } }
+}

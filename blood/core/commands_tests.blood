@@ -1,0 +1,124 @@
+namespace dr
+
+fn json_of(r: Reply) -> std.json.Value { match r { .Json(s) => std.json.Value.parse(s) ?? .Null, .Bytes(_) => .Null } }
+
+fn ask(root: Root, cmd: str, raw: str) -> std.json.Value needs { Host, Db, Queue, Imports, Picked, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fail } {
+    json_of(handle(root, cmd, raw, [])?)
+}
+
+fn n_at(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 } }
+
+/// A picture that compresses but is not flat.
+fn sample(w: u32, h: u32) -> image.Image {
+    let px: Vec<u8> = []
+    for y in 0..h { for x in 0..w { for b in [(x * 3 % 256).to_u8(), (y * 5 % 256).to_u8(), ((x + y) % 256).to_u8(), 255] { px.push(b) } } }
+    image.Image { w, h, pixels: px }
+}
+
+test "web addresses that lead to this machine are refused" {
+    for ok in ["https://dynasty-scans.com/chapters/example", "http://dynasty-scans.com/images/cover.jpg", "https://api.github.com/repos/FuouM/DynastyReader/releases"] { assert (try check_url(ok)) is .Ok(_) }
+    for bad in [
+        "file:///etc/passwd", "javascript:alert(1)", "ftp://ftp.example.com", "http://localhost:8080/secret", "http://service.localhost/", "http://printer.local/",
+        "http://server.internal/", "http://127.0.0.1.nip.io/", "http://localtest.me/", "http://metadata.google.internal/", "http://127.0.0.1:8080/", "http://127.0.0.2/",
+        "http://10.0.0.1/admin", "http://192.168.1.1/", "http://172.16.0.1/", "http://169.254.169.254/metadata", "http://0.0.0.0/", "http://[::1]/", "http://0.0.0.1/",
+        "http://100.64.0.1/", "http://198.18.0.1/", "http://240.0.0.1/", "http://[::127.0.0.1]/", "http://[::ffff:127.0.0.1]/", "http://[fc00::1]/", "http://[fe80::1]/",
+        "http://2130706433/", "http://127.1/", "http://0x7f000001/",
+    ] { assert (try check_url(bad)) is .Err(_) }
+}
+
+test "redirects are followed and checked at every hop" {
+    provide { FakeHost } {
+        FakeCtl.page("https://a.example/1", 302, [], "/2")
+        FakeCtl.page("https://a.example/2", 200, b"hi", "")
+        FakeCtl.page("https://a.example/evil", 302, [], "http://127.0.0.1/")
+        FakeCtl.page("https://a.example/loop", 302, [], "/loop")
+        let v = std.json.Value.parse(http_get(get_req("https://a.example/1", 1000))?) ?? .Null
+        assert text_at(v, "body") == "hi" && n_at(v, "status") == 200 && text_at(v, "etag") == "W/1"
+        assert (try http_get(get_req("https://a.example/evil", 1000))) is .Err(_)
+        assert (try http_get(get_req("https://a.example/loop", 1000))) is .Err(_)
+        assert (try http_get(get_req("https://sneaky.example/", 1000))) is .Err(_)
+    }
+}
+
+test "commands on files, pictures and the database" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-cmd")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), Queue.Live, Imports.Live, Picked.Live, FakeHost } {
+            let png = image.png_encode(sample(900, 300))?
+            FakeCtl.page("https://dynasty-scans.com/c.png", 200, png, "")
+            let d = ask(root, "httpDownload", "{\"url\":\"https://dynasty-scans.com/c.png\",\"outputPath\":\"covers/c.png\"}")?
+            assert n_at(d, "size_bytes") == png.len() && text_at(d, "written_to") == "covers/c.png"
+            assert (try ask(root, "httpDownload", "{\"url\":\"https://dynasty-scans.com/c.png\",\"outputPath\":\"dynasty_reader.db\"}")) is .Err(_)
+            assert (try ask(root, "httpDownload", "{\"url\":\"https://dynasty-scans.com/c.png\",\"outputPath\":\"../c.png\"}")) is .Err(_)
+
+            let c = ask(root, "ephemeralConvertImages", "{\"conversions\":[[\"covers/c.png\",\"covers/c.webp\"],[\"covers/no.png\",\"covers/x.webp\"]],\"maxDimension\":300,\"maxBytes\":20000}")?
+            let list = c.get_view("converted") ?? std.json.Value.Null
+            assert list.len() == 2 && text_at(list.at(0)?, "error") == "" && text_at(list.at(1)?, "error") != ""
+            let made = image.decode(std.sys.Fs.read(join_path(root.dir, "covers/c.webp"))?, image.Caps.default())?
+            assert made.w == 300 && made.h == 100
+
+            std.sys.write_text(join_path(root.dir, "covers/bad.webp"), "not an image")?
+            let ids = handle(root, "verifyFileIntegrityBatch", "{\"items\":[{\"id\":\"a\",\"path\":\"covers/c.webp\"},{\"id\":\"b\",\"path\":\"covers/bad.webp\"},{\"id\":\"c\",\"path\":\"covers/none\"}]}", [])?
+            let v = json_of(ids)
+            assert (v.at(0)?.get("is_valid")?).as_bool() ?? false
+            assert !((v.at(1)?.get("is_valid")?).as_bool() ?? true) && !((v.at(2)?.get("exists")?).as_bool() ?? true)
+            assert n_at(ask(root, "dirStat", "{\"path\":\"covers\"}")?, "file_count") == 3
+            assert handle(root, "pageImagePng", "{\"path\":\"covers/c.webp\"}", [])? is .Bytes(_)
+
+            let _ = ask(root, "dbExecute", "{\"dbName\":\"dynasty_reader.db\",\"sql\":\"CREATE TABLE t(a TEXT, n REAL, z)\",\"params\":[]}")?
+            let _ = ask(root, "dbExecute", "{\"dbName\":\"dynasty_reader.db\",\"sql\":\"INSERT INTO t VALUES(?, ?, ?)\",\"params\":[\"\u{3086}\u{308a} \\\"q\\\"\",1.5,null]}")?
+            assert ask(root, "dbQuery", "{\"dbName\":\"dynasty_reader.db\",\"sql\":\"SELECT * FROM t\"}")?.encode() == "{\"rows\":[{\"a\":\"\u{3086}\u{308a} \\\"q\\\"\",\"n\":1.5,\"z\":null}]}"
+            assert (try ask(root, "dbExecute", "{\"dbName\":\"dynasty_reader.db\",\"sql\":\"DROP TABLE t\"}")) is .Err(_)
+            assert (try ask(root, "dbQuery", "{\"dbName\":\"dynasty_reader.db\",\"sql\":\"SELECT 1; DELETE FROM t\"}")) is .Err(_)
+
+            assert (try ask(root, "fileDelete", "{\"path\":\"\"}")) is .Err(_)
+            assert (try ask(root, "fileDelete", "{\"path\":\"dynasty_reader.db\"}")) is .Err(_)
+            assert ask(root, "fileDeleteBatch", "{\"paths\":[\"covers/c.png\",\"covers/none\",\"dynasty_reader.db\"]}")?.as_u64() == .Some(1)
+            assert (try ask(root, "nope", "")) is .Err(_)
+
+            // The page writes only where the person pointed.
+            assert (try handle(root, "plugin:fs|write_file", "{\"path\":\"%2Fhome%2Fme%2Fa%20b.png\"}", b"abc")) is .Err(_)
+            FakeCtl.picks(["/home/me/a b.png"])
+            assert ask(root, "plugin:dialog|save", "{\"options\":{\"defaultPath\":\"a b.png\"}}")?.as_str() == .Some("/home/me/a b.png")
+            let _ = handle(root, "plugin:fs|write_file", "{\"path\":\"%2Fhome%2Fme%2Fa%20b.png\"}", b"abc")?
+            assert FakeCtl.written() == ["/home/me/a b.png 3"]
+        }
+    }
+}
+
+test "slugs, natural order and chapters" {
+    assert slugify("My Cute Kitten") == "my-cute-kitten" && slugify("Chapter 1: The Beginning!") == "chapter-1-the-beginning"
+    let jp = slugify("\u{3086}\u{308a}\u{3081}\u{3044}\u{3068}")
+    assert jp.starts_with("series-") && jp != slugify("\u{5c0f}\u{732b}\u{54aa}")
+    let files: Vec<str> = ["page_10.jpg", "page_1.jpg", "page_2.jpg", "page_20.jpg", "page_02.jpg", "page_100.jpg"]
+    files.sort_by { a, b => natural_cmp(a, b) }
+    assert files == ["page_1.jpg", "page_2.jpg", "page_02.jpg", "page_10.jpg", "page_20.jpg", "page_100.jpg"]
+    let flat = group_entries(["01.jpg", "02.jpg"])
+    assert flat.len() == 1 && flat[0].title == "Chapter 1"
+    let nested = group_entries(["Manga/Ch 1/01.jpg", "Manga/Ch 1/02.jpg", "Manga/Ch 2/01.jpg"])
+    assert nested.len() == 2 && nested[0].title == "Ch 1" && nested[1].title == "Ch 2" && nested[0].files.len() == 2
+    let loose = group_entries(["cover.jpg", "Ch 1/01.jpg", "Ch 2/01.jpg"])
+    assert loose.len() == 3 && loose[2].title == "Cover"
+    assert chapter_from_names(["cover001.png"]) == "Part 1" && chapter_from_names(["Series c012 (v02) - p001.png"]) == "Chapter 12"
+}
+
+test "schedules and folder names" {
+    assert parse_hhmm("00:00") == .Some(0) && parse_hhmm(" 08:15 ") == .Some(495) && parse_hhmm("23:59") == .Some(1439)
+    for bad in ["", "24:00", "12:60", "-1:30", "12", "abc:def"] { assert parse_hhmm(bad) is .None }
+    let day = Constraints { schedule_enabled: true, schedule_start: "08:00", schedule_end: "17:00" }
+    assert is_blocked(day, 479) && !is_blocked(day, 480) && !is_blocked(day, 1019) && is_blocked(day, 1020)
+    let night = Constraints { schedule_enabled: true, schedule_start: "22:00", schedule_end: "06:00" }
+    assert is_blocked(night, 1319) && !is_blocked(night, 1320) && !is_blocked(night, 0) && !is_blocked(night, 359) && is_blocked(night, 360)
+    assert is_blocked(Constraints { wifi_only: true, metered: true }, 0)
+    assert local_minutes(0, -60) == 1380 && local_minutes(0, 90) == 90
+    assert safe_segment("normal_slug-123") == "normal_slug-123" && safe_segment("CON") == "_CON" && safe_segment("invalid/path\\chars:?*") == "invalid_path_chars___" && safe_segment("") == "_"
+    let mdx = DownloadRequest { series_permalink: "mdx:abc-123", series_title: "", chapter_permalink: "mdx:nul", chapter_title: "", chapter_index: 0 }
+    assert pages_dir(mdx) == "mangadex/pages/abc-123/_nul"
+}
+
+test "updates" {
+    assert is_newer("v0.11.0", "0.10.0") && is_newer("1.0.0", "1.0.0-rc.1") && !is_newer("0.10.0", "0.10.0") && !is_newer("nightly", "0.1.0")
+    assert (try check_update_url("https://evil.example/DynastyReader.AppImage")) is .Err(_)
+}

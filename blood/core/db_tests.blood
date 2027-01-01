@@ -1,0 +1,49 @@
+namespace dr
+
+test "one connection serves reads, writes and transactions" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-db")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root) } {
+            let _ = Db.run(.Page, MAIN_DB, "CREATE TABLE t(a TEXT UNIQUE, n INTEGER)", [])?
+            assert Db.run(.Page, MAIN_DB, "INSERT INTO t VALUES(?1, ?2)", [txt("x"), int(4)])? == 1
+            assert Db.batch(.Backend, MAIN_DB, [
+                Stmt { sql: "INSERT OR IGNORE INTO t VALUES('x', 9)", params: [] },
+                Stmt { sql: "UPDATE t SET n = n + 1 WHERE a = ?", params: [txt("x")] },
+            ])? == [0, 1]
+            let got = Db.query(.Page, "DYNASTY_READER.db", "SELECT a, n AS count FROM t", [])?
+            assert got.columns == ["a", "count"] && cell_txt(got, 0, 0) == "x" && cell_int(got, 0, 1) == 5
+            // A failing batch leaves nothing behind.
+            assert (try Db.batch(.Backend, MAIN_DB, [
+                Stmt { sql: "DELETE FROM t", params: [] }, Stmt { sql: "INSERT INTO nope VALUES(1)", params: [] },
+            ])) is .Err(_)
+            assert Db.query(.Page, MAIN_DB, "SELECT 1 FROM t", [])?.rows.len() == 1
+            assert (try Db.query(.Page, "other.db", "SELECT 1", [])) is .Err(_)
+        }
+    }
+}
+
+test "a backup restores what it saved" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-restore")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        let saved = join_path(root.dir, "saved.db")
+        provide { Db.Live(root) } {
+            let _ = Db.run(.Page, MAIN_DB, "CREATE TABLE t(a)", [])?
+            let _ = Db.run(.Page, MAIN_DB, "INSERT INTO t VALUES(1)", [])?
+            assert Db.copy_to(MAIN_DB, saved)? > 0
+            let _ = Db.run(.Page, MAIN_DB, "DELETE FROM t", [])?
+            Db.replace_with(MAIN_DB, saved)?
+            assert Db.query(.Page, MAIN_DB, "SELECT a FROM t", [])?.rows.len() == 1
+        }
+    }
+}
+
+test "the page's SQL fence" {
+    for ok in ["SELECT 1", "  -- note\n select 1", "PRAGMA table_info(x)", "WITH a AS (SELECT 1) SELECT * FROM a"] { assert (try check_query(ok)) is .Ok(_) }
+    for bad in ["DELETE FROM t", "PRAGMA writable_schema = 1", "ATTACH 'e' AS e", "/* x */ DROP TABLE t", ""] { assert (try check_query(bad)) is .Err(_) }
+    for ok in ["INSERT INTO t VALUES(1)", "CREATE UNIQUE INDEX i ON t(a)", "VACUUM", "BEGIN", "PRAGMA user_version = 3"] { assert (try check_write(ok)) is .Ok(_) }
+    for bad in ["DROP TABLE t", "CREATE TRIGGER x", "CREATE VIRTUAL TABLE v", "ATTACH 'e' AS e", "PRAGMA load_extension('x')"] { assert (try check_write(bad)) is .Err(_) }
+}

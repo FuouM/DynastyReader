@@ -1,0 +1,202 @@
+/// `httpGet`, `httpDownload` and the rules every request follows: http and https only, never to
+/// this machine or a private network, at most five redirects with each hop checked again, and a
+/// hard limit on what a body may hold.
+namespace dr
+
+const MAX_GET_BODY: u64 = 2 * 1024 * 1024
+const MAX_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024
+pub const DEFAULT_TIMEOUT_MS: u64 = 30_000
+const MAX_REDIRECTS: u64 = 5
+
+const BLOCKED_HOSTS: [str; 8] = ["localhost", "nip.io", "sslip.io", "vcap.me", "localtest.me", "lvh.me", "metadata.google.internal", "instance-data"]
+const BLOCKED_SUFFIXES: [str; 9] = [".localhost", ".local", ".internal", ".localdomain", ".nip.io", ".sslip.io", ".vcap.me", ".localtest.me", ".lvh.me"]
+
+fn is_v4_forbidden(ip: std.sys.Ipv4Addr) -> bool {
+    let o = ip.octets()
+    let (a, b, c) = (o[0], o[1], o[2])
+    a == 0 || a == 10 || a == 127 || a >= 224
+        || (a == 100 && (b & 0xc0) == 64)
+        || (a == 169 && b == 254)
+        || (a == 172 && (b & 0xf0) == 16)
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 198 && (b & 0xfe) == 18)
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+}
+
+fn is_v6_forbidden(ip: std.sys.Ipv6Addr) -> bool {
+    let o = ip.octets()
+    // `::`, `::1`, and IPv4 written as IPv6 (`::a.b.c.d` and `::ffff:a.b.c.d`).
+    let zeros: u64 = 0
+    while zeros < 10 && o[zeros] == 0 { zeros += 1 }
+    if zeros == 10 && ((o[10] == 0 && o[11] == 0) || (o[10] == 0xff && o[11] == 0xff)) {
+        return is_v4_forbidden(std.sys.Ipv4Addr.from_octets([o[12], o[13], o[14], o[15]]))
+    }
+    o[0] == 0xff || (o[0] == 0xfe && (o[1] & 0xc0) == 0x80) || (o[0] & 0xfe) == 0xfc
+}
+
+pub fn is_ip_forbidden(ip: std.sys.IpAddr) -> bool {
+    match ip { .V4(v) => is_v4_forbidden(v), .V6(v) => is_v6_forbidden(v) }
+}
+
+/// `raw` as a web address this app may contact.
+pub fn check_url(raw: str) -> std.url.Url fails { Fail } {
+    let url = std.url.parse(raw) catch { std.Malformed { .. } => fail Fail { msg: "invalid URL '$raw'" } }
+    let scheme = std.text.ascii_lower_str(url.scheme)
+    if scheme != "http" && scheme != "https" {
+        fail Fail { msg: "unsupported URL scheme '$scheme': only http and https are permitted" }
+    }
+    let host = std.text.ascii_lower_str(std.text.trim_matches(url.host, "[]"))
+    if host.is_empty() { fail Fail { msg: "URL has no host" } }
+    let ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(host)
+    if ip is .Some(addr) {
+        if is_ip_forbidden(addr) { fail Fail { msg: "requests to private/loopback IP '$host' are forbidden" } }
+        return url
+    }
+    // A name of digits and dots is an old spelling of an IPv4 address.
+    let digits = true
+    for b in std.bytes.of_str(host) { if !((b >= '0' && b <= '9') || b == '.' || b == 'x') { digits = false } }
+    if digits { fail Fail { msg: "invalid host '$host'" } }
+    for h in BLOCKED_HOSTS { if host == h { fail Fail { msg: "requests to local/internal host '$host' are forbidden" } } }
+    for s in BLOCKED_SUFFIXES { if host.ends_with(s) { fail Fail { msg: "requests to local/internal host '$host' are forbidden" } } }
+    url
+}
+
+/// Refuse a name that leads to a private address.
+fn check_addresses(url: std.url.Url) needs { Host } fails { Fail } {
+    let host = std.text.trim_matches(url.host, "[]")
+    if (try std.sys.IpAddr.parse(host)) is .Ok(_) { return }
+    let addrs = Host.lookup(host)?
+    if addrs.is_empty() { fail Fail { msg: "no DNS records found for host '$host'" } }
+    for a in addrs {
+        let ip = std.sys.IpAddr.parse(a) catch { std.Malformed { .. } => fail Fail { msg: "host '$host' resolved to an unreadable address" } }
+        if is_ip_forbidden(ip) { fail Fail { msg: "host '$host' resolved to forbidden private/loopback IP '$a'" } }
+    }
+}
+
+/// Send `req`, following checked redirects. The caller closes the answer.
+pub fn send(req: HttpReq) -> HttpHead needs { Host } fails { Fail } {
+    let method = std.text.ascii_upper_str(req.method.trim())
+    if method != "GET" && method != "POST" { fail Fail { msg: "unsupported http method: '$method' (only GET/POST allowed)" } }
+    let headers: Vec<Header> = [Header { name: "User-Agent", value: "DynastyReader/$VERSION (https://github.com/DynastyReader)" }]
+    for h in req.headers { headers.push(h.clone()) }
+    let cur = HttpReq { method, url: req.url.clone(), headers, body: req.body.clone(), timeout_ms: req.timeout_ms }
+    for _ in 0..MAX_REDIRECTS + 1 {
+        let url = check_url(cur.url)?
+        check_addresses(url)?
+        let head = Host.http_open(cur)?
+        let moved = head.status == 301 || head.status == 302 || head.status == 303 || head.status == 307 || head.status == 308
+        if !moved { return head }
+        let .Some(to) = head.location else { return head }
+        Host.http_close(head.id)
+        let next = std.url.resolve(cur.url, to) catch { std.Malformed { .. } => fail Fail { msg: "invalid redirect '$to'" } }
+        cur.url = next.text.clone()
+        if head.status <= 303 && cur.method == "POST" {
+            cur.method = "GET"
+            cur.body = .None
+        }
+    }
+    fail Fail { msg: "too many redirects (>$MAX_REDIRECTS)" }
+}
+
+pub fn get_req(url: str, timeout_ms: u64) -> HttpReq {
+    HttpReq { method: "GET", url: url.clone(), headers: [], body: .None, timeout_ms }
+}
+
+/// The whole body, failing when it passes `cap` bytes.
+pub fn read_capped(head: HttpHead, cap: u64) -> std.bytes.Bytes needs { Host } fails { Fail } {
+    defer Host.http_close(head.id)
+    let buf = std.bytes.Bytes.new()
+    while Host.http_read(head.id, mut buf)? > 0 {
+        if buf.len() > cap { fail Fail { msg: "response body exceeds $cap byte limit" } }
+    }
+    buf
+}
+
+pub fn is_success(status: u32) -> bool { status >= 200 && status < 300 }
+
+/// A new name beside `target` for a file still being written.
+fn temp_beside(target: str, tag: str) -> str needs { std.sys.Random } {
+    let n: u64 = 0
+    for b in std.sys.Random.bytes(7) ?? [0u8] { n = n * 256 + b.to_u64() }
+    let dir = parent_of(target) ?? ""
+    join_path(dir, ".tmp-$tag-$n")
+}
+
+/// Hears a download's running total, and may stop it by failing.
+pub shareable service Meter { fn part(total: u64) fails { Fail }; }
+
+pub layer Meter.Off: Meter { fn part(_total: u64) {} }
+
+/// Stream the body to `target` through a temporary file, so `target` is never half written.
+pub fn save_body(head: HttpHead, target: str, cap: u64, tag: str) -> u64 needs { Host, Meter, std.sys.Fs, std.sys.Random } fails { Fail } {
+    defer Host.http_close(head.id)
+    let tmp = temp_beside(target, tag)
+    let fd = std.sys.Fs.open(tmp, .CreateNew) catch { e => fail io_fail("failed creating temp download file", e) }
+    let got: Result<u64, Fail> = try pump(head.id, fd, cap)
+    let closed: Result<(), std.sys.IoError> = try std.sys.Fs.close(move fd)
+    let total = match got {
+        .Ok(n) => n
+        .Err(f) => {
+            let _ = try std.sys.Fs.remove(tmp)
+            fail f
+        }
+    }
+    if closed is .Err(e) {
+        let _ = try std.sys.Fs.remove(tmp)
+        fail io_fail("failed writing download", e)
+    }
+    std.sys.Fs.rename(tmp, target) catch {
+        e => {
+            let _ = try std.sys.Fs.remove(tmp)
+            fail io_fail("failed finalizing download", e)
+        }
+    }
+    total
+}
+
+fn pump(id: u64, fd: std.os.Fd, cap: u64) -> u64 needs { Host, Meter, std.sys.Fs } fails { Fail } {
+    let buf = std.bytes.Bytes.with_capacity(65_536)
+    let total: u64 = 0
+    while true {
+        buf.clear()
+        let n = Host.http_read(id, mut buf)?
+        if n == 0 { break }
+        total += n
+        if total > cap { fail Fail { msg: "download exceeds size cap of $cap bytes" } }
+        std.sys.Fs.write_all(fd, buf) catch { e => fail io_fail("failed writing download", e) }
+        Meter.part(total)?
+    }
+    total
+}
+
+@derive(std.Json)
+struct HttpGetResult { status: u32, body: str, etag: Option<str> }
+
+pub fn http_get(req: HttpReq) -> str needs { Host } fails { Fail } {
+    let head = send(req)?
+    let body = if head.status == 304 {
+        Host.http_close(head.id)
+        ""
+    } else {
+        std.text.from_utf8_lossy(read_capped(head, MAX_GET_BODY)?)
+    }
+    std.json.encode(HttpGetResult { status: head.status, body, etag: head.etag.clone() })
+}
+
+@derive(std.Json)
+struct DownloadResult { written_to: str, size_bytes: u64, absolute_path: str }
+
+pub fn http_download(root: Root, url: str, output: str, timeout_ms: u64) -> str needs { Host, std.sys.Fs, std.sys.Random } fails { Fail } {
+    let target = resolve_in_root(root, output)?
+    if is_protected(root, target)? { fail Fail { msg: "cannot write to protected database or system path" } }
+    make_dirs(root, parent_of(target) ?? root.dir)?
+    let head = send(get_req(url, timeout_ms))?
+    if !is_success(head.status) {
+        Host.http_close(head.id)
+        fail Fail { msg: "http download failed: status ${head.status}" }
+    }
+    let size = provide { Meter.Off } { save_body(head, target, MAX_DOWNLOAD_BYTES, "download")? }
+    std.json.encode(DownloadResult { written_to: output.clone(), size_bytes: size, absolute_path: target })
+}

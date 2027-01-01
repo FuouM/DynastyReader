@@ -1,0 +1,121 @@
+/// A reader for `.cbz` and `.zip` files that never loads the whole archive.
+///
+/// Blood's own `zip` package wants the file in memory and refuses names that are not UTF-8,
+/// which many older Japanese archives have. This one keeps the directory, reads one entry at a
+/// time and replaces what it cannot read in a name.
+namespace dr
+
+pub const MAX_ENTRIES: u64 = 2_000
+const MAX_DIRECTORY_BYTES: u64 = 64 * 1024 * 1024
+/// One compressed entry. A page is a few megabytes.
+const MAX_PACKED_BYTES: u64 = 512 * 1024 * 1024
+
+pub struct ZipEntry { name: str, method: u32, flags: u32, crc: u32, packed: u64, size: u64, at: u64 }
+
+fn le(b: [u8], at: u64, n: u64) -> u64 fails { Fail } {
+    if at > b.len() || b.len() - at < n { fail Fail { msg: "invalid zip archive: it ends too early" } }
+    let v: u64 = 0
+    for i in 0..n { v |= b[at + i].to_u64() << (8 * i).to_u32() }
+    v
+}
+
+fn read_part(fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Fail } {
+    let buf = std.bytes.Bytes.with_capacity(len)
+    while buf.len() < len {
+        let n = std.sys.Fs.read_at(fd, at + buf.len(), len - buf.len(), mut buf) catch { e => fail io_fail("failed reading archive", e) }
+        if n == 0 { fail Fail { msg: "invalid zip archive: it ends too early" } }
+    }
+    buf
+}
+
+/// Where the directory starts, how long it is and how many entries it lists.
+fn find_directory(fd: std.os.Fd, size: u64) -> (u64, u64, u64) needs { std.sys.Fs } fails { Fail } {
+    if size < 22 { fail Fail { msg: "invalid zip archive: no directory" } }
+    let tail_len = std.num.min(size, 65_557 + 20)
+    let base = size - tail_len
+    let tail = read_part(fd, base, tail_len)?
+    let i = tail.len() - 22
+    while true {
+        if le(tail, i, 4)? == 0x0605_4b50 {
+            let (count, len, at) = (le(tail, i + 10, 2)?, le(tail, i + 12, 4)?, le(tail, i + 16, 4)?)
+            if count != 0xffff && len != 0xffff_ffff && at != 0xffff_ffff { return (at, len, count) }
+            if i < 20 || le(tail, i - 20, 4)? != 0x0706_4b50 { return (at, len, count) }
+            let rec = read_part(fd, le(tail, i - 12, 8)?, 56)?
+            if le(rec, 0, 4)? != 0x0606_4b50 { fail Fail { msg: "invalid zip archive: damaged directory" } }
+            return (le(rec, 48, 8)?, le(rec, 40, 8)?, le(rec, 32, 8)?)
+        }
+        if i == 0 { break }
+        i -= 1
+    }
+    fail Fail { msg: "invalid zip archive: no directory" }
+}
+
+/// Take a size or place from the 64-bit extra field when the short one is full.
+fn wide(short: u64, extra: [u8], mut at: u64) -> u64 fails { Fail } {
+    if short != 0xffff_ffff || at == 0 { return short }
+    let v = le(extra, at, 8)?
+    at += 8
+    v
+}
+
+fn wide_field(extra: [u8]) -> u64 fails { Fail } {
+    let i: u64 = 0
+    while i + 4 <= extra.len() {
+        if le(extra, i, 2)? == 1 { return i + 4 }
+        i += 4 + le(extra, i + 2, 2)?
+    }
+    0
+}
+
+pub fn zip_entries(fd: std.os.Fd) -> Vec<ZipEntry> needs { std.sys.Fs } fails { Fail } {
+    let size = std.sys.Fs.size(fd) catch { e => fail io_fail("failed reading archive", e) }
+    let (start, len, count) = find_directory(fd, size)?
+    if count > MAX_ENTRIES { fail Fail { msg: "archive has $count entries (max $MAX_ENTRIES)" } }
+    if len > MAX_DIRECTORY_BYTES || start > size || len > size - start { fail Fail { msg: "invalid zip archive: damaged directory" } }
+    let d = read_part(fd, start, len)?
+    let out: Vec<ZipEntry> = []
+    let i: u64 = 0
+    for _ in 0..count {
+        if le(d, i, 4)? != 0x0201_4b50 { fail Fail { msg: "invalid zip archive: damaged directory" } }
+        let (name_len, extra_len, note_len) = (le(d, i + 28, 2)?, le(d, i + 30, 2)?, le(d, i + 32, 2)?)
+        let next = i + 46 + name_len + extra_len + note_len
+        if next > d.len() { fail Fail { msg: "invalid zip archive: damaged directory" } }
+        let bytes = d.view_of()
+        let extra = bytes[i + 46 + name_len..i + 46 + name_len + extra_len]
+        let w = wide_field(extra)?
+        let plain = wide(le(d, i + 24, 4)?, extra, mut w)?
+        let packed = wide(le(d, i + 20, 4)?, extra, mut w)?
+        let at = wide(le(d, i + 42, 4)?, extra, mut w)?
+        out.push(ZipEntry {
+            name: std.text.from_utf8_lossy(bytes[i + 46..i + 46 + name_len])
+            method: le(d, i + 10, 2)?.to_u32()
+            flags: le(d, i + 8, 2)?.to_u32()
+            crc: le(d, i + 16, 4)?.to_u32()
+            packed
+            size: plain
+            at
+        })
+        i = next
+    }
+    out
+}
+
+/// One entry's contents, at most `cap` bytes, checked against its checksum.
+pub fn zip_read(fd: std.os.Fd, e: ZipEntry, cap: u64) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
+    if (e.flags & 1) == 1 { fail Fail { msg: "the archive is password protected" } }
+    if e.size > cap { fail Fail { msg: "'${e.name}' exceeds the size limit" } }
+    if e.packed > MAX_PACKED_BYTES { fail Fail { msg: "'${e.name}' is too large" } }
+    let head = read_part(fd, e.at, 30)?
+    if le(head, 0, 4)? != 0x0403_4b50 { fail Fail { msg: "zip read error: damaged entry '${e.name}'" } }
+    let from = e.at + 30 + le(head, 26, 2)? + le(head, 28, 2)?
+    let packed = read_part(fd, from, e.packed)?
+    let data: Vec<u8> = match e.method {
+        0 => std.bytes.Bytes.into_vec(move packed)
+        8 => std.compress.deflate.inflate(packed, std.compress.deflate.Options { max_out: std.num.max(e.size, 1), size_hint: e.size }) catch {
+            _ => fail Fail { msg: "zip read error: '${e.name}' is damaged" }
+        }
+        m => fail Fail { msg: "'${e.name}' uses zip compression method $m, which is not supported" }
+    }
+    if data.len() != e.size || std.hash.crc32(data) != e.crc { fail Fail { msg: "zip read error: '${e.name}' is damaged" } }
+    data
+}

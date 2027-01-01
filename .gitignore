@@ -64,3 +64,9 @@ Thumbs.db
 *.apk
 *.aab
 staging/
+
+# Blood build: the packed frontend and build output
+/blood/app/native/web_gen.c
+/blood/app/native/webview2/
+/blood/**/target/
+/blood/out/

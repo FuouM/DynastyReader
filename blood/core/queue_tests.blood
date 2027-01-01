@@ -1,0 +1,258 @@
+namespace dr
+
+const PAGE_TABLES: [str; 2] = [
+    "CREATE TABLE IF NOT EXISTS cached_metadata (cache_key TEXT PRIMARY KEY, data_type TEXT NOT NULL, json_payload TEXT NOT NULL, cached_at INTEGER NOT NULL, etag TEXT)",
+    "CREATE TABLE IF NOT EXISTS cached_pages (chapter_permalink TEXT NOT NULL, page_index INTEGER NOT NULL, file_path TEXT NOT NULL, size_bytes INTEGER DEFAULT 0, cached_at INTEGER NOT NULL, PRIMARY KEY (chapter_permalink, page_index))",
+]
+
+/// The tables the page makes at startup.
+fn page_tables() needs { Db } fails { Fail } { for sql in PAGE_TABLES { let _ = Db.run(.Page, MAIN_DB, sql, [])? } }
+
+fn chapter_req(name: str) -> DownloadRequest { DownloadRequest { series_permalink: "lilies", series_title: "Lilies", chapter_permalink: name.clone(), chapter_title: "One", chapter_index: 1 } }
+
+/// Script a chapter whose pages are `/<name>/1.jpg` and on.
+fn script_chapter(name: str, pages: u64) needs { FakeCtl } {
+    let list: Vec<str> = []
+    for i in 1..pages + 1 { list.push("{\"name\":\"$i\",\"url\":\"/$name/$i.jpg\"}") }
+    FakeCtl.page("https://dynasty-scans.com/chapters/$name.json", 200, std.bytes.of_str("{\"title\":\"One\",\"pages\":[${std.text.join(list, ",")}]}"), "")
+}
+
+fn page_url(name: str, i: u64) -> str { "https://dynasty-scans.com/$name/$i.jpg" }
+
+/// `status progress/total error` of a chapter.
+fn row_of(name: str) -> str needs { Db } fails { Fail } {
+    let t = Db.query(.Backend, MAIN_DB, "SELECT status, progress, total_pages, COALESCE(error_msg, '') FROM download_queue WHERE chapter_permalink = ?1", [txt(name)])?
+    if t.rows.is_empty() { "none" } else { "${cell_txt(t, 0, 0)} ${cell_int(t, 0, 1)}/${cell_int(t, 0, 2)} ${cell_txt(t, 0, 3)}".trim() }
+}
+
+fn cached_pages_of(name: str) -> u64 needs { Db } fails { Fail } {
+    Db.query(.Backend, MAIN_DB, "SELECT 1 FROM cached_pages WHERE chapter_permalink = ?1", [txt(name)])?.rows.len()
+}
+
+/// Wait up to ten seconds for a chapter's row to read `want`. Returns what it last read.
+fn await_row(name: str, want: str) -> str needs { Db, std.sys.Clock } fails { Fail } {
+    let got = ""
+    for _ in 0..500 {
+        got = row_of(name)?
+        if got == want { break }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    got
+}
+
+fn await_asked(url: str, times: u64) -> bool needs { FakeCtl, std.sys.Clock } {
+    for _ in 0..500 {
+        let n: u64 = 0
+        for a in FakeCtl.asked() { if a == "GET $url" { n += 1 } }
+        if n >= times { return true }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    false
+}
+
+fn count_events(part: str) -> u64 needs { FakeCtl } {
+    let n: u64 = 0
+    for e in FakeCtl.events() { if e.contains(part) { n += 1 } }
+    n
+}
+
+fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { out.push(e.name.clone()) }
+    out.sort_by { a, b => natural_cmp(a, b) }
+    out
+}
+
+test "a chapter downloads, and a page the site refuses once is tried again" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-queue")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), Queue.Live, FakeHost, std.tasks.PoolTasks } {
+            page_tables()?
+            script_chapter("ch1", 3)
+            FakeCtl.page(page_url("ch1", 1), 200, b"one", "")
+            FakeCtl.once(page_url("ch1", 2), 503)
+            FakeCtl.page(page_url("ch1", 2), 200, b"two", "")
+            FakeCtl.page(page_url("ch1", 3), 302, [], "/moved.jpg")
+            FakeCtl.page("https://dynasty-scans.com/moved.jpg", 200, b"three", "")
+            scope {
+                let worker = fork { work_queue(root) }
+                defer std.tasks.Task.join_ok(move worker)
+                defer Queue.stop()
+                assert enqueue([chapter_req("ch1")])? == "{\"queued_count\":1,\"already_queued_count\":0}"
+                assert await_row("ch1", "done 3/3")? == "done 3/3"
+            }
+            let dir = join_path(root.dir, "pages/lilies/ch1")
+            assert files_in(dir) == ["page_0001.jpg", "page_0002.jpg", "page_0003.jpg"]
+            assert std.sys.Fs.read(join_path(dir, "page_0003.jpg"))? == b"three"
+            assert cached_pages_of("ch1")? == 3
+            assert count_events("\"status\":\"downloading\"") == 3 && count_events("\"status\":\"done\"") == 1
+            // What it read about the chapter is kept for reading offline.
+            assert Db.query(.Backend, MAIN_DB, "SELECT 1 FROM cached_metadata WHERE cache_key = 'chapter:ch1'", [])?.rows.len() == 1
+        }
+    }
+}
+
+test "a page that never comes fails its chapter, and retrying keeps the pages it has" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-queue")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), Queue.Live, FakeHost, std.tasks.PoolTasks } {
+            page_tables()?
+            script_chapter("ch1", 2)
+            FakeCtl.page(page_url("ch1", 1), 200, b"one", "")
+            for _ in 0..3 { FakeCtl.once(page_url("ch1", 2), 500) }
+            FakeCtl.page(page_url("ch1", 2), 200, b"two", "")
+            FakeCtl.page("https://dynasty-scans.com/chapters/empty.json", 200, b"{\"pages\":[]}", "")
+            FakeCtl.page("https://dynasty-scans.com/chapters/junk.json", 200, b"<html>", "")
+            scope {
+                let worker = fork { work_queue(root) }
+                defer std.tasks.Task.join_ok(move worker)
+                defer Queue.stop()
+                let _ = enqueue([chapter_req("ch1"), chapter_req("empty"), chapter_req("junk"), chapter_req("gone")])?
+                assert await_row("ch1", "failed 1/2 http status 500")? == "failed 1/2 http status 500"
+                assert await_row("empty", "failed 0/0 chapter has no pages")? == "failed 0/0 chapter has no pages"
+                assert await_row("junk", "failed 0/0 parse chapter: the answer is not JSON")? == "failed 0/0 parse chapter: the answer is not JSON"
+                assert await_row("gone", "failed 0/0 fetch chapter failed: http request failed: no such page")?.starts_with("failed")
+                retry_chapter("ch1")?
+                assert await_row("ch1", "done 2/2")? == "done 2/2"
+                assert (try retry_chapter("ch1")) is .Err(_)
+            }
+            // The first page was not fetched a second time.
+            let firsts: u64 = 0
+            for a in FakeCtl.asked() { if a == "GET ${page_url("ch1", 1)}" { firsts += 1 } }
+            assert firsts == 1
+        }
+    }
+}
+
+test "cancelling stops a page in flight and clears its chapter" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-queue")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), Queue.Live, FakeHost, std.tasks.PoolTasks } {
+            page_tables()?
+            script_chapter("ch1", 2)
+            FakeCtl.page(page_url("ch1", 1), 200, b"one", "")
+            FakeCtl.page(page_url("ch1", 2), 200, b"two", "")
+            FakeCtl.endless(page_url("ch1", 2), true)
+            scope {
+                let worker = fork { work_queue(root) }
+                defer std.tasks.Task.join_ok(move worker)
+                defer Queue.stop()
+                let _ = enqueue([chapter_req("ch1"), chapter_req("ch2")])?
+                assert await_asked(page_url("ch1", 2), 1)
+                cancel("ch1")
+                cancel("ch2")
+                assert await_row("ch1", "failed 1/2 cancelled")? == "failed 1/2 cancelled"
+                assert row_of("ch2")? == "failed 0/0 cancelled"
+            }
+            assert cached_pages_of("ch1")? == 0
+            assert !is_dir(join_path(root.dir, "pages/lilies/ch1"))
+            assert count_events("\"status\":\"cancelled\"") == 1
+            clear_completed("lilies")?
+            assert row_of("ch1")? == "none"
+        }
+    }
+}
+
+test "pausing holds a page in flight until downloads resume" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-queue")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), Queue.Live, FakeHost, std.tasks.PoolTasks } {
+            page_tables()?
+            script_chapter("ch1", 1)
+            FakeCtl.page(page_url("ch1", 1), 200, b"one", "")
+            FakeCtl.endless(page_url("ch1", 1), true)
+            scope {
+                let worker = fork { work_queue(root) }
+                defer std.tasks.Task.join_ok(move worker)
+                defer Queue.stop()
+                let _ = enqueue([chapter_req("ch1")])?
+                assert await_asked(page_url("ch1", 1), 1)
+                pause()
+                std.sys.Clock.sleep(std.time.millis(300))
+                assert row_of("ch1")? == "downloading 0/1" && list_queue()?.contains("\"paused\":true")
+                assert files_in(join_path(root.dir, "pages/lilies/ch1")).is_empty()
+                FakeCtl.endless(page_url("ch1", 1), false)
+                resume()
+                assert await_row("ch1", "done 1/1")? == "done 1/1"
+            }
+            // A pause is not a failure, so nothing was retried.
+            let n: u64 = 0
+            for a in FakeCtl.asked() { if a == "GET ${page_url("ch1", 1)}" { n += 1 } }
+            assert n == 2
+        }
+    }
+}
+
+test "a download cut off by closing the app starts again" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-queue")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), FakeHost, std.tasks.PoolTasks } {
+            page_tables()?
+            script_chapter("ch1", 1)
+            script_chapter("ch2", 1)
+            FakeCtl.page(page_url("ch1", 1), 200, b"one", "")
+            FakeCtl.page(page_url("ch2", 1), 200, b"two", "")
+            FakeCtl.endless(page_url("ch1", 1), true)
+            provide { Queue.Live } {
+                scope {
+                    let worker = fork { work_queue(root) }
+                    defer std.tasks.Task.join_ok(move worker)
+                    defer Queue.stop()
+                    let _ = enqueue([chapter_req("ch1")])?
+                    assert await_asked(page_url("ch1", 1), 1)
+                }
+                assert row_of("ch1")?.starts_with("pending")
+            }
+            // A crash leaves the row as it was.
+            provide { Queue.Live } {
+                let _ = enqueue([chapter_req("ch2")])?
+                let _ = Db.run(.Backend, MAIN_DB, "UPDATE download_queue SET status = 'downloading' WHERE chapter_permalink = 'ch2'", [])?
+                FakeCtl.endless(page_url("ch1", 1), false)
+                scope {
+                    let worker = fork { work_queue(root) }
+                    defer std.tasks.Task.join_ok(move worker)
+                    defer Queue.stop()
+                    let _ = list_queue()?
+                    assert await_row("ch1", "done 1/1")? == "done 1/1"
+                    assert await_row("ch2", "done 1/1")? == "done 1/1"
+                }
+            }
+        }
+    }
+}
+
+test "MangaDex pages come from the smaller set and each is reported" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dr-queue")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = Root { dir: t.path().clone() }
+        provide { Db.Live(root), Queue.Live, FakeHost, std.tasks.PoolTasks } {
+            page_tables()?
+            let _ = Db.run(.Page, MDX_DB, "CREATE TABLE cached_pages (chapter_id TEXT NOT NULL, page_index INTEGER NOT NULL, file_path TEXT NOT NULL, size_bytes INTEGER DEFAULT 0, cached_at INTEGER NOT NULL, PRIMARY KEY (chapter_id, page_index))", [])?
+            FakeCtl.page("https://api.mangadex.org/at-home/server/abc", 200, b"{\"baseUrl\":\"https://x.mangadex.network\",\"chapter\":{\"hash\":\"h\",\"data\":[\"big.png\"],\"dataSaver\":[\"small.jpg\"]}}", "")
+            FakeCtl.page("https://x.mangadex.network/data-saver/h/small.jpg", 200, b"img", "")
+            FakeCtl.page("https://api.mangadex.network/report", 200, [], "")
+            scope {
+                let worker = fork { work_queue(root) }
+                defer std.tasks.Task.join_ok(move worker)
+                defer Queue.stop()
+                let req = DownloadRequest { series_permalink: "mdx:s", series_title: "S", chapter_permalink: "mdx:abc", chapter_title: "C", chapter_index: 1 }
+                let _ = enqueue([req])?
+                assert await_row("mdx:abc", "done 1/1")? == "done 1/1"
+            }
+            assert is_file(join_path(root.dir, "mangadex/pages/s/abc/page_0001.jpg"))
+            assert Db.query(.Backend, MDX_DB, "SELECT 1 FROM cached_pages WHERE chapter_id = 'abc'", [])?.rows.len() == 1
+            assert FakeCtl.asked().contains("POST https://api.mangadex.network/report")
+        }
+    }
+}

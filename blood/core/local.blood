@@ -1,0 +1,550 @@
+/// Local series: import a `.cbz` or a folder of images, edit one, delete one.
+///
+/// Pages land in `local/<series>/chapters/<chapter>/pNNN.<ext>`, and the series is written into
+/// the same tables a downloaded one uses, so the page reads both alike.
+namespace dr
+
+const IMAGE_EXTS: [str; 7] = ["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"]
+const MAX_DECOMPRESSED_TOTAL: u64 = 2 * 1024 * 1024 * 1024
+const MAX_COVER_BYTES: u64 = 32 * 1024 * 1024
+const PROGRESS_EVERY: u64 = 8
+/// Keeps `local/<slug>/chapters/<slug>/pNNN.ext` under Windows' 260 characters.
+const MAX_SLUG: u64 = 64
+
+fn is_image_name(name: str) -> bool {
+    if name.ends_with("/") { return false }
+    let ext = page_ext(name)
+    for e in IMAGE_EXTS { if e == ext { return true } }
+    false
+}
+
+/// The name after its last dot in lower case, or the whole name without one.
+fn page_ext(name: str) -> str {
+    let low = std.text.ascii_lower_str(name)
+    let dot: Option<u64> = try std.text.rfind(low, ".")
+    if dot is .Some(i) { low[i + 1..low.len()].clone() } else { low }
+}
+
+fn should_skip(entry: str) -> bool {
+    let low = std.text.ascii_lower_str(entry)
+    if low.starts_with("__macosx") { return true }
+    let slash: Option<u64> = try std.text.rfind(low, "/")
+    let base = if slash is .Some(i) { low[i + 1..low.len()].clone() } else { low.clone() }
+    base == "thumbs.db" || base == "comicinfo.xml" || base.starts_with(".")
+}
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn is_alnum(b: u8) -> bool { is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+fn hex8(n: u32) -> str {
+    let out = ""
+    for i in 0..8u32 {
+        let d = ((n >> (28 - i * 4)) & 15).to_u64()
+        out.push("0123456789abcdef"[d..d + 1])
+    }
+    out
+}
+
+/// `input` as a folder name: lower-case letters, digits and single dashes.
+pub fn slugify(input: str) -> str {
+    let low = std.text.lower(input)
+    let out = ""
+    let dash = true
+    for b in std.bytes.of_str(low) {
+        if out.len() >= MAX_SLUG { break }
+        if is_alnum(b) {
+            out.push_byte(b)
+            dash = false
+        } else if !dash {
+            out.push_byte('-')
+            dash = true
+        }
+    }
+    let clean = std.text.trim_matches(out, "-")
+    // A title with no Latin letters, such as a Japanese one, still gets a stable name.
+    if clean.is_empty() { "series-${hex8(std.hash.crc32(std.bytes.of_str(input)))}" } else { clean }
+}
+
+/// Order names as people do: `page_2` before `page_10`.
+pub fn natural_cmp(a: str, b: str) -> Ordering {
+    let (i, j): (u64, u64) = (0, 0)
+    while i < a.len() && j < b.len() {
+        if is_digit(a.byte(i)) && is_digit(b.byte(j)) {
+            let (ai, bj) = (i, j)
+            while i < a.len() && is_digit(a.byte(i)) { i += 1 }
+            while j < b.len() && is_digit(b.byte(j)) { j += 1 }
+            let (az, bz) = (ai, bj)
+            while az < i && a.byte(az) == '0' { az += 1 }
+            while bz < j && b.byte(bz) == '0' { bz += 1 }
+            let size = (i - az).cmp(j - bz)
+            if !(size is .Equal) { return size }
+            for k in 0..i - az {
+                let c = a.byte(az + k).cmp(b.byte(bz + k))
+                if !(c is .Equal) { return c }
+            }
+            // Same number: fewer leading zeros first.
+            let zeros = (i - ai).cmp(j - bj)
+            if !(zeros is .Equal) { return zeros }
+        } else {
+            let c = std.text.ascii_lower(a.byte(i)).cmp(std.text.ascii_lower(b.byte(j)))
+            if !(c is .Equal) { return c }
+            i += 1
+            j += 1
+        }
+    }
+    (a.len() - i).cmp(b.len() - j)
+}
+
+/// A chapter and its pages in reading order.
+@derive(Eq, Show)
+pub struct Group { title: str, files: Vec<str> }
+
+/// The folder directly under `prefix` that holds `entry`, if any.
+fn sub_dir(entry: str, prefix: u64) -> Option<str> {
+    let rest = entry[prefix..entry.len()].clone()
+    let slash: Option<u64> = try rest.find("/")
+    if slash is .Some(i) { .Some(rest[0..i].clone()) } else { .None }
+}
+
+/// Drop an index such as `01 - ` from a folder name, unless nothing else is left.
+fn clean_title(raw: str) -> str {
+    let i: u64 = 0
+    let t = raw.trim()
+    while i < t.len() && (is_digit(t.byte(i)) || t.byte(i) == '-' || t.byte(i) == '_' || t.byte(i) == ' ' || t.byte(i) == '.') { i += 1 }
+    let rest = t[i..t.len()].clone()
+    let clean = rest.trim()
+    if clean.is_empty() { raw.clone() } else { clean }
+}
+
+/// Split naturally sorted entries into chapters by folder. One folder, or none, is one chapter.
+pub fn group_entries(entries: Vec<str>) -> Vec<Group> {
+    if entries.is_empty() { return [] }
+    // A folder that wraps everything says nothing about chapters.
+    let prefix: u64 = 0
+    if sub_dir(entries[0], 0) is .Some(top) {
+        let wrap = "$top/"
+        let all = true
+        for e in entries { if !e.starts_with(wrap) { all = false } }
+        if all { prefix = wrap.len() }
+    }
+    let dirs: Set<str> = Set.new()
+    for e in entries { if sub_dir(e, prefix) is .Some(d) { let _ = dirs.insert(d) } }
+    if dirs.len() <= 1 { return [Group { title: "Chapter 1", files: entries.clone() }] }
+    let groups: Vec<Group> = []
+    for e in entries {
+        let key = if sub_dir(e, prefix) is .Some(d) { d } else { "Cover" }
+        let found = false
+        for g in mut groups {
+            if g.title == key {
+                g.files.push(e.clone())
+                found = true
+            }
+        }
+        if !found { groups.push(Group { title: key, files: [e.clone()] }) }
+    }
+    groups.sort_by { a, b => natural_cmp(a.title, b.title) }
+    for g in mut groups { g.title = clean_title(g.title) }
+    groups
+}
+
+/// `Chapter N` from a `cN` or `cNNN` in a file name that does not continue a word.
+fn chapter_from_names(files: Vec<str>) -> str {
+    for f in files {
+        let low = std.text.ascii_lower_str(f)
+        for i in 0..low.len() {
+            if low.byte(i) != 'c' || (i > 0 && is_alnum(low.byte(i - 1))) { continue }
+            let j = i + 1
+            while j < low.len() && is_digit(low.byte(j)) { j += 1 }
+            if j == i + 1 || j - i - 1 > 4 { continue }
+            let n: Option<u64> = try std.num.parse_u64(low[i + 1..j])
+            if n is .Some(v) { return "Chapter $v" }
+        }
+    }
+    "Part 1"
+}
+
+fn group_archive(entries: Vec<ZipEntry>) -> Vec<Group> fails { Fail } {
+    let names: Vec<str> = []
+    for e in entries { if !should_skip(e.name) && is_image_name(e.name) { names.push(e.name.clone()) } }
+    if names.is_empty() { fail Fail { msg: "no images found in archive" } }
+    names.sort_by { a, b => natural_cmp(a, b) }
+    let groups = group_entries(names)
+    if groups.len() == 1 && groups[0].title == "Chapter 1" { groups[0].title = chapter_from_names(groups[0].files) }
+    groups
+}
+
+fn open_archive(path: str) -> std.os.Fd needs { std.sys.Fs } fails { Fail } {
+    if !is_file(path) { fail Fail { msg: "archive not found: $path" } }
+    std.sys.Fs.open(path, .Read) catch { e => fail io_fail("failed opening archive", e) }
+}
+
+@derive(std.Json)
+struct ScanChapter { title: str, page_count: u64, files: Vec<str> }
+
+@derive(std.Json)
+struct ArchiveScan { file_name: str, series_title: str, chapters: Vec<ScanChapter>, total_pages: u64 }
+
+pub fn scan_archive(path: str) -> str needs { std.sys.Fs } fails { Fail } {
+    let fd = open_archive(path)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let groups = group_archive(zip_entries(fd)?)?
+    let chapters: Vec<ScanChapter> = []
+    let total: u64 = 0
+    for g in groups {
+        total += g.files.len()
+        chapters.push(ScanChapter { title: g.title.clone(), page_count: g.files.len(), files: g.files.clone() })
+    }
+    let file_name = name_of(path) ?? path.clone()
+    let dot: u64 = std.text.rfind(file_name, ".") ?? file_name.len()
+    let stem = file_name[0..dot].clone()
+    std.json.encode(ArchiveScan { file_name, series_title: if stem.is_empty() { "Import" } else { stem }, chapters, total_pages: total })
+}
+
+@derive(std.Json)
+pub struct LocalMeta { title: str, author: Option<str> = .None, description: Option<str> = .None }
+
+@derive(std.Json)
+pub struct FolderMeta {
+    title: str
+    chapter_title: str
+    author: Option<str> = .None
+    description: Option<str> = .None
+    cover_path: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct UpdateMeta {
+    title: str
+    author: Option<str> = .None
+    description: Option<str> = .None
+    new_cover_path: Option<str> = .None
+}
+
+/// Lets `cancelImport` stop a running import.
+pub shareable service Imports {
+    fn begin();
+    fn cancel();
+    fn is_cancelled() -> bool;
+}
+
+pub layer Imports.Live: Imports {
+    let flag: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn begin() { flag.store(false, .SeqCst) }
+    fn cancel() { flag.store(true, .SeqCst) }
+    fn is_cancelled() -> bool { flag.load(.SeqCst) }
+}
+
+fn stop_if_cancelled() needs { Imports } fails { Fail } {
+    if Imports.is_cancelled() { fail Fail { msg: "import cancelled" } }
+}
+
+/// A new series folder. A title already taken gets `-2`, `-3` and so on, so two imports never mix.
+struct Layout { slug: str, permalink: str, dir: str }
+
+fn new_layout(root: Root, title: str) -> Layout needs { std.sys.Fs } fails { Fail } {
+    let base = slugify(title)
+    let slug = base.clone()
+    let n: u64 = 2
+    while stat_at(join_path(root.dir, "local/$slug")) is .Some(_) {
+        slug = "$base-$n"
+        n += 1
+    }
+    let dir = join_path(root.dir, "local/$slug")
+    make_dirs(root, join_path(dir, "chapters"))?
+    Layout { permalink: "local:$slug", slug, dir }
+}
+
+/// A chapter as it was written to disk.
+struct Chapter { title: str, slug: str, permalink: str, files: Vec<str> }
+
+fn page_name(i: u64, name: str) -> str {
+    let n = "$i"
+    while n.len() < 3 { n = "0$n" }
+    "p$n.${page_ext(name)}"
+}
+
+@derive(std.Json)
+struct ChapterFile { title: str, permalink: str, series_permalink: str, page_count: u64 }
+
+@derive(std.Json)
+struct SeriesFile { title: str, permalink: str, author: Option<str>, description: Option<str>, chapter_count: u64, total_pages: u64 }
+
+fn write_json(path: str, text: str) needs { std.sys.Fs } fails { Fail } {
+    let pretty = std.json.format_pretty(text) ?? text.clone()
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(pretty)) catch { e => fail io_fail("failed writing $path", e) }
+}
+
+fn write_sidecars(l: Layout, meta: LocalMeta, chapters: Vec<Chapter>) needs { std.sys.Fs } fails { Fail } {
+    for c in chapters {
+        write_json(join_path(l.dir, "chapters/${c.slug}/chapter.json"), std.json.encode(ChapterFile {
+            title: c.title.clone(), permalink: c.permalink.clone(), series_permalink: l.permalink.clone(), page_count: c.files.len(),
+        }))?
+    }
+    write_json(join_path(l.dir, "series.json"), std.json.encode(SeriesFile {
+        title: meta.title.clone(), permalink: l.permalink.clone(), author: meta.author.clone(), description: meta.description.clone(),
+        chapter_count: chapters.len(), total_pages: count_pages(chapters),
+    }))?
+}
+
+fn count_pages(chapters: Vec<Chapter>) -> u64 {
+    let n: u64 = 0
+    for c in chapters { n += c.files.len() }
+    n
+}
+
+@derive(std.Json)
+struct ImportProgress { current: u64, total: u64, phase: str }
+
+fn tell_progress(current: u64, total: u64, phase: str) needs { Host } {
+    Host.emit("local://import-progress", std.json.encode(ImportProgress { current, total, phase: phase.clone() }))
+}
+
+fn make_chapter_dir(root: Root, l: Layout, title: str, taken: Vec<Chapter>, index: u64) -> Chapter needs { std.sys.Fs } fails { Fail } {
+    let slug = slugify(title)
+    for c in taken { if c.slug == slug { slug = "$slug-${index + 1}" } }
+    make_dirs(root, join_path(l.dir, "chapters/$slug"))?
+    Chapter { title: title.clone(), permalink: "local:${l.slug}-$slug", slug, files: [] }
+}
+
+fn extract(root: Root, fd: std.os.Fd, l: Layout, meta: LocalMeta) needs { Host, Imports, Db, std.sys.Fs, std.sys.Clock } fails { Fail } {
+    let entries = zip_entries(fd)?
+    let groups = group_archive(entries)?
+    let planned: u64 = 0
+    for g in groups { planned += g.files.len() }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..entries.len() { at.insert(entries[i].name.clone(), i) }
+    tell_progress(0, planned, "extract")
+    let chapters: Vec<Chapter> = []
+    let (done, bytes): (u64, u64) = (0, 0)
+    for gi in 0..groups.len() {
+        let g = groups[gi].clone()
+        let c = make_chapter_dir(root, l, g.title, chapters, gi)?
+        for pi in 0..g.files.len() {
+            stop_if_cancelled()?
+            let name = g.files[pi].clone()
+            let .Some(index) = at.lookup(name) else { fail Fail { msg: "entry not found: $name" } }
+            let data = zip_read(fd, entries[index], MAX_DECOMPRESSED_TOTAL - bytes)?
+            bytes += data.len()
+            let out = join_path(l.dir, "chapters/${c.slug}/${page_name(pi, name)}")
+            std.sys.Fs.write_atomic(out, data) catch { e => fail io_fail("failed extracting page", e) }
+            if gi == 0 && pi == 0 && data.len() <= MAX_COVER_BYTES { let _ = try save_cover(data, join_path(l.dir, "cover.webp")) }
+            done += 1
+            if done % PROGRESS_EVERY == 0 { tell_progress(done, planned, "extract") }
+        }
+        c.files = g.files.clone()
+        chapters.push(c)
+    }
+    write_sidecars(l, meta, chapters)?
+    tell_progress(planned, planned, "register")
+    register(root, l, meta, chapters)?
+    tell_progress(planned, planned, "done")
+}
+
+pub fn import_archive(root: Root, path: str, meta: LocalMeta) -> str needs { Host, Imports, Db, std.sys.Fs, std.sys.Clock } fails { Fail } {
+    Imports.begin()
+    let fd = open_archive(path)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let _ = group_archive(zip_entries(fd)?)?
+    let l = new_layout(root, meta.title)?
+    extract(root, fd, l, meta) catch {
+        f => {
+            let _ = try std.sys.Fs.remove_tree(l.dir)
+            fail f
+        }
+    }
+    l.permalink.clone()
+}
+
+/// The images directly in `dir`, in reading order.
+fn folder_images(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Fail } {
+    if !is_dir(dir) { fail Fail { msg: "folder not found: $dir" } }
+    let entries = std.sys.Fs.list(dir) catch { e => fail io_fail("failed reading folder", e) }
+    let names: Vec<str> = []
+    for e in entries { if !should_skip(e.name) && is_image_name(e.name) && is_file(join_path(dir, e.name)) { names.push(e.name.clone()) } }
+    if names.is_empty() { fail Fail { msg: "no images found in folder" } }
+    names.sort_by { a, b => natural_cmp(a, b) }
+    names
+}
+
+@derive(std.Json)
+struct FolderScan { folder_name: str, series_title: str, page_count: u64, files: Vec<str> }
+
+pub fn scan_folder(path: str) -> str needs { std.sys.Fs } fails { Fail } {
+    let files = folder_images(path)?
+    let name = name_of(path) ?? path.clone()
+    std.json.encode(FolderScan { folder_name: name.clone(), series_title: name, page_count: files.len(), files })
+}
+
+/// The picture someone chose as a cover.
+fn read_cover(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Fail } {
+    if !is_image_name(path) { fail Fail { msg: "cover path does not have an allowed image extension: $path" } }
+    std.sys.Fs.read_regular_bounded(path, MAX_COVER_BYTES) catch { e => fail io_fail("failed reading cover image", e) }
+}
+
+fn copy_folder(root: Root, dir: str, files: Vec<str>, l: Layout, chapter_title: str, meta: FolderMeta) needs { Host, Imports, Db, std.sys.Fs, std.sys.Clock } fails { Fail } {
+    let c = make_chapter_dir(root, l, chapter_title, [], 0)?
+    for i in 0..files.len() {
+        stop_if_cancelled()?
+        let out = join_path(l.dir, "chapters/${c.slug}/${page_name(i, files[i])}")
+        let _ = std.sys.Fs.copy_file_with(join_path(dir, files[i]), out, std.sys.CopyOptions {}) catch {
+            e => fail io_fail("failed copying page ${files[i]}", e)
+        }
+    }
+    let cover = join_path(l.dir, "cover.webp")
+    if meta.cover_path is .Some(p) {
+        let _ = try save_cover(read_cover(p)?, cover)
+    } else {
+        let first: Option<std.bytes.Bytes> = try read_cover(join_path(dir, files[0]))
+        if first is .Some(b) { let _ = try save_cover(b, cover) }
+    }
+    c.files = files.clone()
+    let local = LocalMeta { title: meta.title.trim(), author: meta.author.clone(), description: meta.description.clone() }
+    let chapters: Vec<Chapter> = [c]
+    write_sidecars(l, local, chapters)?
+    register(root, l, local, chapters)?
+}
+
+pub fn import_folder(root: Root, path: str, meta: FolderMeta) -> str needs { Host, Imports, Db, std.sys.Fs, std.sys.Clock } fails { Fail } {
+    Imports.begin()
+    let files = folder_images(path)?
+    let title = meta.title.trim()
+    if title.is_empty() { fail Fail { msg: "series title is required" } }
+    let given = meta.chapter_title.trim()
+    let l = new_layout(root, title)?
+    copy_folder(root, path, files, l, if given.is_empty() { "Chapter 1" } else { given }, meta) catch {
+        f => {
+            let _ = try std.sys.Fs.remove_tree(l.dir)
+            fail f
+        }
+    }
+    l.permalink.clone()
+}
+
+@derive(std.Json)
+struct Tagging { title: str, permalink: str }
+
+@derive(std.Json)
+struct SeriesPayload {
+    name: str
+    permalink: str
+    @std.Json(rename: "type") kind: str
+    cover: str
+    description: Option<str>
+    author: Option<str>
+    taggings: Vec<Tagging>
+}
+
+@derive(std.Json)
+struct TagPayload { @std.Json(rename: "type") kind: str, name: str, permalink: str }
+
+@derive(std.Json)
+struct PagePayload { name: str, url: str }
+
+@derive(std.Json)
+struct ChapterPayload { title: str, permalink: str, tags: Vec<TagPayload>, pages: Vec<PagePayload> }
+
+pub const META_SQL: str = "INSERT OR REPLACE INTO cached_metadata (cache_key, data_type, json_payload, cached_at) VALUES (?1, ?2, ?3, ?4)"
+pub const PAGE_SQL: str = "INSERT OR REPLACE INTO cached_pages (chapter_permalink, page_index, file_path, size_bytes, cached_at) VALUES (?1, ?2, ?3, ?4, ?5)"
+
+const LOCAL_TABLE: str = "CREATE TABLE IF NOT EXISTS local_series (permalink TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT, description TEXT, cover_path TEXT, source_path TEXT, chapter_count INTEGER NOT NULL DEFAULT 0, total_pages INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+
+fn meta_row(key: str, kind: str, payload: str, now: i64) -> Stmt {
+    Stmt { sql: META_SQL, params: [txt(key), txt(kind), txt(payload), int(now)] }
+}
+
+/// Write the series into the database in one transaction.
+fn register(root: Root, l: Layout, meta: LocalMeta, chapters: Vec<Chapter>) needs { Db, std.sys.Fs, std.sys.Clock } fails { Fail } {
+    let now = now_ms()
+    let cover = join_path(root.dir, "local/${l.slug}/cover.webp")
+    let taggings: Vec<Tagging> = []
+    for c in chapters { taggings.push(Tagging { title: c.title.clone(), permalink: c.permalink.clone() }) }
+    let series = std.json.encode(SeriesPayload {
+        name: meta.title.clone(), permalink: l.permalink.clone(), kind: "local", cover: cover.clone(),
+        description: meta.description.clone(), author: meta.author.clone(), taggings,
+    })
+    let stmts: Vec<Stmt> = [
+        Stmt { sql: LOCAL_TABLE, params: [] },
+        Stmt {
+            sql: "INSERT OR REPLACE INTO local_series (permalink, title, author, description, cover_path, source_path, chapter_count, total_pages, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?8)"
+            params: [txt(l.permalink), txt(meta.title), opt_txt(meta.author), opt_txt(meta.description), txt(cover), uint(chapters.len()), uint(count_pages(chapters)), int(now)]
+        },
+        meta_row("series:${l.permalink}", "series", series, now),
+    ]
+    for c in chapters {
+        let rel = "local/${l.slug}/chapters/${c.slug}"
+        let pages: Vec<PagePayload> = []
+        for i in 0..c.files.len() {
+            let file = page_name(i, c.files[i])
+            pages.push(PagePayload { name: file[0..file.len() - page_ext(file).len() - 1].clone(), url: "/$rel/$file" })
+            let path = join_path(root.dir, "$rel/$file")
+            stmts.push(Stmt { sql: PAGE_SQL, params: [txt(c.permalink), uint(i), txt(path), uint(exists_at(path, 0).1), int(now)] })
+        }
+        let payload = std.json.encode(ChapterPayload {
+            title: c.title.clone(), permalink: c.permalink.clone(),
+            tags: [TagPayload { kind: "Series", name: meta.title.clone(), permalink: l.permalink.clone() }], pages,
+        })
+        stmts.push(meta_row("chapter:${c.permalink}", "chapter", payload, now))
+        stmts.push(meta_row("cover:chapter:${c.permalink}", "cover", join_path(root.dir, "$rel/${page_name(0, c.files[0])}"), now))
+    }
+    let first = join_path(root.dir, "local/${l.slug}/chapters/${chapters[0].slug}/${page_name(0, chapters[0].files[0])}")
+    stmts.push(meta_row("cover:series:${l.permalink}", "cover", if is_file(cover) { cover } else { first }, now))
+    let _ = Db.batch(.Backend, MAIN_DB, stmts)?
+}
+
+/// The folder of `local:<slug>`. The slug must be one plain folder name.
+fn local_dir(root: Root, permalink: str) -> (str, str) needs { std.sys.Fs } fails { Fail } {
+    if !permalink.starts_with("local:") { fail Fail { msg: "not a local series permalink" } }
+    let slug = permalink[6..permalink.len()].clone()
+    if slug.is_empty() || slug == "." || slug.contains("..") || slug.contains("/") || slug.contains("\\") {
+        fail Fail { msg: "invalid local series slug '$slug'" }
+    }
+    (slug, resolve_in_root(root, "local/$slug")?)
+}
+
+/// Take a series out of the database, then off the disk.
+pub fn delete_series(root: Root, permalink: str) needs { Db, std.sys.Fs } fails { Fail } {
+    let (slug, dir) = local_dir(root, permalink)?
+    // Exact chapters only. Matching on the start of a name would take `manga-2` with `manga`.
+    let chapters: Set<str> = Set.new()
+    for e in std.sys.Fs.list(join_path(dir, "chapters")) ?? [] { if e.kind is .Dir { let _ = chapters.insert("local:$slug-${e.name}") } }
+    if is_file(join_path(root.dir, MAIN_DB)) {
+        let declared: Option<Table> = try Db.query(.Backend, MAIN_DB, "SELECT cache_key FROM cached_metadata WHERE data_type = 'chapter' AND json_extract(json_payload, '$.series_permalink') = ?1", [txt(permalink)])
+        if declared is .Some(t) {
+            for r in 0..t.rows.len() {
+                let key = cell_txt(t, r, 0)
+                if key.starts_with("chapter:") { let _ = chapters.insert(key[8..key.len()].clone()) }
+            }
+        }
+        let stmts: Vec<Stmt> = [
+            Stmt { sql: "DELETE FROM local_series WHERE permalink = ?1", params: [txt(permalink)] },
+            Stmt { sql: "DELETE FROM cached_metadata WHERE cache_key IN (?1, ?2)", params: [txt("series:$permalink"), txt("cover:series:$permalink")] },
+        ]
+        for c in chapters.items_view() {
+            for table in ["cached_pages", "reading_progress", "reading_history", "bookmarks"] {
+                stmts.push(Stmt { sql: "DELETE FROM $table WHERE chapter_permalink = ?1", params: [txt(c)] })
+            }
+            stmts.push(Stmt { sql: "DELETE FROM cached_metadata WHERE cache_key IN (?1, ?2)", params: [txt("chapter:$c"), txt("cover:chapter:$c")] })
+        }
+        let _ = Db.batch(.Backend, MAIN_DB, stmts)?
+    }
+    if stat_at(dir) is .Some(_) { std.sys.Fs.remove_tree(dir) catch { e => fail io_fail("failed deleting series dir", e) } }
+}
+
+pub fn update_series(root: Root, permalink: str, meta: UpdateMeta) needs { Db, std.sys.Fs, std.sys.Clock } fails { Fail } {
+    let (_, dir) = local_dir(root, permalink)?
+    let now = now_ms()
+    let cover = join_path(dir, "cover.webp")
+    if meta.new_cover_path is .Some(p) { save_cover(read_cover(p)?, cover)? }
+    let stmts: Vec<Stmt> = [
+        Stmt {
+            sql: "UPDATE local_series SET title = ?1, author = ?2, description = ?3, updated_at = ?4 WHERE permalink = ?5"
+            params: [txt(meta.title), opt_txt(meta.author), opt_txt(meta.description), int(now), txt(permalink)]
+        },
+        Stmt {
+            sql: "UPDATE cached_metadata SET json_payload = json_set(json_payload, '$.name', ?1, '$.author', ?2, '$.description', ?3, '$.cover', ?4), cached_at = ?5 WHERE cache_key = ?6"
+            params: [txt(meta.title), opt_txt(meta.author), opt_txt(meta.description), txt(cover), int(now), txt("series:$permalink")]
+        },
+    ]
+    if meta.new_cover_path is .Some(_) { stmts.push(meta_row("cover:series:$permalink", "cover", cover, now)) }
+    let _ = Db.batch(.Backend, MAIN_DB, stmts)?
+}

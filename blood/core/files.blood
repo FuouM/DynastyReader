@@ -1,0 +1,160 @@
+/// File commands: does it exist, is it a readable image, how big is a folder, delete it.
+namespace dr
+
+@derive(std.Json)
+struct Exists { exists: bool, size_bytes: u64, absolute_path: str }
+
+@derive(std.Json)
+struct ExistsItem { path: str, exists: bool, size_bytes: u64, absolute_path: str, error: str }
+
+@derive(std.Json)
+struct ExistsItems { items: Vec<ExistsItem> }
+
+fn exists_at(path: str, min: u64) -> (bool, u64) needs { std.sys.Fs } {
+    if stat_at(path) is .Some(st) { (st.kind is .File && st.len >= min, st.len) } else { (false, 0) }
+}
+
+pub fn file_exists(root: Root, path: str, min: u64) -> str needs { std.sys.Fs } fails { Fail } {
+    let target = resolve_in_root(root, path)?
+    let (exists, size_bytes) = exists_at(target, min)
+    std.json.encode(Exists { exists, size_bytes, absolute_path: target })
+}
+
+pub fn file_exists_batch(root: Root, paths: Vec<str>, min: u64) -> str needs { std.sys.Fs } {
+    let items: Vec<ExistsItem> = []
+    for p in paths {
+        items.push(match try resolve_in_root(root, p) {
+            .Ok(target) => {
+                let (exists, size_bytes) = exists_at(target, min)
+                ExistsItem { path: p.clone(), exists, size_bytes, absolute_path: target.clone(), error: "" }
+            }
+            .Err(f) => ExistsItem { path: p.clone(), exists: false, size_bytes: 0, absolute_path: "", error: f.msg.clone() }
+        })
+    }
+    std.json.encode(ExistsItems { items })
+}
+
+@derive(std.Json)
+pub struct IntegrityItem { id: str, path: str }
+
+@derive(std.Json)
+struct IntegrityResult { id: str, path: str, exists: bool, size_bytes: u64, is_valid: bool, error: Option<str> }
+
+/// Enough of a file to read any image header, JPEG metadata included.
+const HEADER_BYTES: u64 = 1024 * 1024
+
+fn starts_at(b: [u8], at: u64, what: str) -> bool {
+    if b.len() < at + what.len() { return false }
+    for i in 0..what.len() { if b[at + i] != what.byte(i) { return false } }
+    true
+}
+
+/// Why the image at `path` cannot be shown, or `.None`.
+fn image_fault(path: str) -> Option<str> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { e => return .Some("cannot open: $e") }
+    let buf = std.bytes.Bytes.new()
+    let got = try std.sys.Fs.read_at(fd, 0, HEADER_BYTES, mut buf)
+    let _ = try std.sys.Fs.close(move fd)
+    if got is .Err(e) { return .Some("cannot open: $e") }
+    // Blood has no AVIF decoder. The web view does, so a right-looking header is enough.
+    if starts_at(buf, 4, "ftypavi") { return .None }
+    let head = image.inspect(buf, image.Caps { max_pixels: std.u64.MAX }) catch { _ => return .Some("corrupted image header") }
+    if head.w == 0 || head.h == 0 { .Some("zero dimension image") } else { .None }
+}
+
+pub fn verify_batch(root: Root, items: Vec<IntegrityItem>) -> str needs { std.sys.Fs } {
+    let out: Vec<IntegrityResult> = []
+    for it in items {
+        let r = IntegrityResult { id: it.id.clone(), path: it.path.clone(), exists: false, size_bytes: 0, is_valid: false, error: .Some("File does not exist on disk") }
+        match try resolve_in_root(root, it.path) {
+            .Err(f) => r.error = .Some(f.msg.clone())
+            .Ok(target) => if stat_at(target) is .Some(st) {
+                if st.kind is .File {
+                    r.exists = true
+                    r.size_bytes = st.len
+                    r.error = if st.len == 0 { .Some("File is 0 bytes (corrupted/empty)") } else { image_fault(target) }
+                    r.is_valid = r.error is .None
+                }
+            }
+        }
+        out.push(r)
+    }
+    std.json.encode(out)
+}
+
+pub fn file_delete(root: Root, path: str) needs { std.sys.Fs } fails { Fail } {
+    if path.trim().is_empty() { fail Fail { msg: "cannot delete root data directory" } }
+    let target = resolve_in_root(root, path)?
+    if is_protected(root, target)? { fail Fail { msg: "cannot delete protected database or system directory" } }
+    if is_dir(target) {
+        std.sys.Fs.remove_tree(target) catch { e => fail io_fail("directory delete failed", e) }
+    } else {
+        std.sys.Fs.remove(target) catch { e => fail io_fail("file delete failed", e) }
+    }
+}
+
+pub fn file_delete_batch(root: Root, paths: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let deleted: u64 = 0
+    for p in paths {
+        let gone = try {
+            let target = resolve_in_root(root, p)?
+            if !is_protected(root, target)? && is_file(target) {
+                std.sys.Fs.remove(target)?
+                true
+            } else { false }
+        } catch { _ => false }
+        if gone { deleted += 1 }
+    }
+    deleted
+}
+
+@derive(std.Json)
+struct DirStat { total_bytes: u64, file_count: u64, absolute_path: str }
+
+@derive(std.Json)
+struct DirStatItem { path: str, total_bytes: u64, file_count: u64, absolute_path: str, error: str }
+
+@derive(std.Json)
+struct DirStatItems { items: Vec<DirStatItem> }
+
+/// Bytes and files under `path`, without following links.
+fn measure(path: str) -> (u64, u64) needs { std.sys.Fs } {
+    if is_file(path) { return (exists_at(path, 0).1, 1) }
+    let (bytes, files): (u64, u64) = (0, 0)
+    let todo: Vec<str> = [path.clone()]
+    while (try todo.pop()) is .Ok(dir) {
+        let entries = std.sys.Fs.list(dir) catch { _ => continue }
+        for e in entries {
+            let child = join_path(dir, e.name)
+            match e.kind {
+                .Dir => todo.push(child)
+                .File => {
+                    bytes += exists_at(child, 0).1
+                    files += 1
+                }
+                _ => {}
+            }
+        }
+    }
+    (bytes, files)
+}
+
+pub fn dir_stat(root: Root, path: str) -> str needs { std.sys.Fs } fails { Fail } {
+    let target = resolve_in_root(root, path)?
+    let (total_bytes, file_count) = measure(target)
+    std.json.encode(DirStat { total_bytes, file_count, absolute_path: target })
+}
+
+pub fn dir_stat_batch(root: Root, paths: Vec<str>) -> str needs { std.sys.Fs } {
+    let items: Vec<DirStatItem> = []
+    for p in paths {
+        items.push(match try resolve_in_root(root, p) {
+            .Ok(target) => {
+                let (total_bytes, file_count) = measure(target)
+                DirStatItem { path: p.clone(), total_bytes, file_count, absolute_path: target.clone(), error: "" }
+            }
+            .Err(f) => DirStatItem { path: p.clone(), total_bytes: 0, file_count: 0, absolute_path: "", error: f.msg.clone() }
+        })
+    }
+    std.json.encode(DirStatItems { items })
+}

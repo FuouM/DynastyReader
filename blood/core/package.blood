@@ -1,0 +1,12 @@
+/// Every backend command, free of windowing and platform code.
+Package {
+    name: "dr"
+    version: "0.10.0"
+    caps: [.Clock, .Fs, .Random, .Stdio]
+    test_caps: [.Env, .Net, .Process, .Scheduler, .Tty, .Db]
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "semver", source: .Blood }
+    ]
+}

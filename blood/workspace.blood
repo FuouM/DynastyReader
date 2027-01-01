@@ -1,0 +1,5 @@
+/// DynastyReader's backend and webview host, in Blood. See README.md.
+Workspace {
+    toolchain: "0.0.30"
+    members: ["core", "app"]
+}

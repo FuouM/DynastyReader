@@ -1,0 +1,90 @@
+/// A host with scripted web pages and no window.
+namespace dr
+
+struct Page { url: str, status: u32, body: Vec<u8>, to: str }
+
+struct FakeState { pages: Vec<Page>, once: Vec<Page>, endless: Vec<str>, flowing: Map<u64, str>, program: str, restarts: Vec<str>, asked: Vec<str>, open: Map<u64, Vec<u8>>, next: u64, events: Vec<str>, picks: Vec<str>, written: Vec<str>, clip: str }
+
+shareable service FakeCtl {
+    fn page(url: str, status: u32, body: Vec<u8>, to: str);
+    /// Answer the next request for `url` with `status`, before any `page`.
+    fn once(url: str, status: u32);
+    /// While on, a body from `url` never ends.
+    fn endless(url: str, on: bool);
+    fn program(path: str);
+    fn restarts() -> Vec<str>;
+    fn asked() -> Vec<str>;
+    fn events() -> Vec<str>;
+    fn picks(paths: Vec<str>);
+    fn written() -> Vec<str>;
+}
+
+layer FakeHost: Host, FakeCtl {
+    let st: std.sync.Mutex<FakeState> = std.sync.Mutex.new(FakeState { pages: [], once: [], endless: [], flowing: Map.new(), program: "", restarts: [], asked: [], open: Map.new(), next: 1, events: [], picks: [], written: [], clip: "" })
+    fn page(url: str, status: u32, body: Vec<u8>, to: str) { st.with() { mut s => s.pages.push(Page { url: url.clone(), status, body: body.clone(), to: to.clone() }) } }
+    fn once(url: str, status: u32) { st.with() { mut s => s.once.push(Page { url: url.clone(), status, body: [], to: "" }) } }
+    fn endless(url: str, on: bool) {
+        st.with() { mut s =>
+            let keep: Vec<str> = []
+            for u in s.endless { if u != url { keep.push(u.clone()) } }
+            if on { keep.push(url.clone()) }
+            s.endless = keep
+        }
+    }
+    fn program(path: str) { st.with() { mut s => s.program = path.clone() } }
+    fn restarts() -> Vec<str> { st.with() { mut s => s.restarts.clone() } }
+    fn asked() -> Vec<str> { st.with() { mut s => s.asked.clone() } }
+    fn events() -> Vec<str> { st.with() { mut s => s.events.clone() } }
+    fn picks(paths: Vec<str>) { st.with() { mut s => s.picks = paths.clone() } }
+    fn written() -> Vec<str> { st.with() { mut s => s.written.clone() } }
+
+    fn emit(event: str, payload: str) { st.with() { mut s => s.events.push("$event $payload") } }
+    fn log(_level: LogLevel, _text: str) {}
+    fn lookup(name: str) -> Vec<str> { if name == "sneaky.example" { ["93.184.216.34", "127.0.0.1"] } else { ["93.184.216.34"] } }
+    fn http_open(req: HttpReq) -> HttpHead fails { Fail } {
+        let got: Option<(u64, u32, str)> = st.with() { mut s =>
+            s.asked.push("${req.method} ${req.url}")
+            let found: Option<(u64, u32, str)> = .None
+            let later: Vec<Page> = []
+            for p in s.once {
+                if p.url == req.url && found is .None {
+                    found = .Some((s.next, p.status, ""))
+                    s.next += 1
+                } else {
+                    later.push(Page { url: p.url.clone(), status: p.status, body: [], to: "" })
+                }
+            }
+            s.once = later
+            for p in s.pages {
+                if p.url == req.url && found is .None {
+                    let id = s.next
+                    s.next += 1
+                    s.open.insert(id, p.body.clone())
+                    if s.endless.contains(req.url) { s.flowing.insert(id, req.url.clone()) }
+                    found = .Some((id, p.status, p.to.clone()))
+                }
+            }
+            found
+        }
+        let .Some(f) = got else { fail Fail { msg: "http request failed: no such page" } }
+        HttpHead { id: f.0, status: f.1, etag: .Some("W/1"), location: if f.2.is_empty() { .None } else { .Some(f.2.clone()) }, length: .None }
+    }
+    fn http_read(id: u64, mut into: std.bytes.Bytes) -> u64 {
+        let part: Vec<u8> = st.with() { mut s => if s.flowing.contains(id) { [1] } else { s.open.remove(id) ?? [] } }
+        into.push_bytes(part)
+        part.len()
+    }
+    fn http_close(id: u64) { st.with() { mut s => {
+        let _ = s.open.remove(id)
+        let _ = s.flowing.remove(id)
+    } } }
+    fn open_url(_url: str) {}
+    fn open_dir(_path: str) {}
+    fn pick(_what: Pick) -> Vec<str> { st.with() { mut s => s.picks.clone() } }
+    fn read_clipboard() -> str { st.with() { mut s => s.clip.clone() } }
+    fn write_clipboard(text: str) { st.with() { mut s => s.clip = text.clone() } }
+    fn write_picked(path: str, bytes: Vec<u8>) { st.with() { mut s => s.written.push("$path ${bytes.len()}") } }
+    fn program_path() -> Option<str> { st.with() { mut s => if s.program.is_empty() { .None } else { .Some(s.program.clone()) } } }
+    fn restart_as(path: str) { st.with() { mut s => s.restarts.push(path.clone()) } }
+    fn set_executable(_path: str) {}
+}

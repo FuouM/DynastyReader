@@ -1,0 +1,132 @@
+/// Thumbnails, covers and page export.
+namespace dr
+
+const MAX_SOURCE_DIMENSION: u32 = 8_192
+const MAX_PAGE_WIDTH: u32 = 8_192
+const MAX_PAGE_HEIGHT: u32 = 32_768
+const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024
+pub const DEFAULT_QUALITY: u32 = 80
+
+fn image_words(e: image.Error) -> str {
+    match e {
+        .Malformed => "the image is damaged"
+        .Unsupported => "the image format is not supported"
+        .PixelLimit { w, h } => "the image is too large (${w}x$h)"
+    }
+}
+
+/// Decode `bytes`, refusing oversized pictures from their header.
+fn decode_within(bytes: [u8], max_w: u32, max_h: u32) -> image.Image fails { Fail } {
+    let caps = image.Caps { max_pixels: max_w.to_u64() * max_h.to_u64() }
+    let head = image.inspect(bytes, caps) catch { e => fail Fail { msg: "Failed to open/decode source: ${image_words(e)}" } }
+    if head.w > max_w || head.h > max_h {
+        fail Fail { msg: "Source exceeds max dimension ${max_w}x$max_h (got ${head.w}x${head.h})" }
+    }
+    image.decode(bytes, caps) catch { e => fail Fail { msg: "Failed to open/decode source: ${image_words(e)}" } }
+}
+
+fn has_alpha(img: image.Image) -> bool {
+    let i: u64 = 3
+    while i < img.pixels.len() {
+        if img.pixels[i] != 255 { return true }
+        i += 4
+    }
+    false
+}
+
+fn scaled_side(n: u32, scale: f64) -> u32 { std.num.max(std.f64.round(n.to_f64() * scale).to_u32(), 1) }
+
+fn scaled(img: image.Image, scale: f64, filter: image.Filter) -> image.Image fails { Fail } {
+    image.resample(img, scaled_side(img.w, scale), scaled_side(img.h, scale), filter) catch { e => fail Fail { msg: "resize failed: ${image_words(e)}" } }
+}
+
+/// `img` with its longer side at most `max`, keeping its shape.
+fn fit_within(img: image.Image, max: u32) -> image.Image fails { Fail } {
+    let largest = std.num.max(img.w, img.h)
+    if max == 0 || largest <= max { return img.clone() }
+    scaled(img, max.to_f64() / largest.to_f64(), .Lanczos)?
+}
+
+fn encode_as(img: image.Image, ext: str, quality: u32) -> Vec<u8> fails { Fail } {
+    try {
+        match ext {
+            "png" => image.png_encode(img)?
+            "jpg" | "jpeg" => image.jpeg_encode_420(img, quality)?
+            "gif" => image.gif_encode(img)?
+            "bmp" => image.bmp_encode(img)?
+            "webp" => if has_alpha(img) { image.webp_encode(img)? } else { webp_lossy(img, quality)? }
+            _ => fail Fail { msg: "Unsupported target format: '$ext'. Supported: png, jpg, jpeg, webp, gif, bmp" }
+        }
+    } catch {
+        Fail { msg } => fail Fail { msg }
+        image.Error.Malformed | image.Error.Unsupported => fail Fail { msg: "$ext encode failed" }
+        image.Error.PixelLimit { .. } => fail Fail { msg: "$ext encode failed: the image is too large" }
+    }
+}
+
+fn read_image_file(path: str, cap: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Fail } {
+    std.sys.Fs.read_regular_bounded(path, cap) catch { e => fail io_fail("Failed to open source", e) }
+}
+
+fn lower_ext(path: str) -> str { std.text.ascii_lower_str(extension_of(path) ?? "") }
+
+fn convert(root: Root, source: str, target: str, quality: u32, max_dimension: u32, max_bytes: u64) -> str needs { std.sys.Fs } fails { Fail } {
+    let src = resolve_in_root(root, source)?
+    let dst = resolve_in_root(root, target)?
+    if is_protected(root, dst)? { fail Fail { msg: "cannot write to protected database or system path" } }
+    if !is_file(src) { fail Fail { msg: "Source file not found: $source" } }
+    let ext = lower_ext(dst)
+    if ext.is_empty() { fail Fail { msg: "Target path has no file extension" } }
+    make_dirs(root, parent_of(dst) ?? root.dir)?
+    let img = fit_within(decode_within(read_image_file(src, MAX_SOURCE_BYTES)?, MAX_SOURCE_DIMENSION, MAX_SOURCE_DIMENSION)?, max_dimension)?
+    let bytes = encode_as(img, ext, quality)?
+    // Too big: size falls with the pixel count, so one resize lands close. Halve if it did not.
+    let tries: u32 = 0
+    while max_bytes > 0 && bytes.len() > max_bytes && tries < 32 {
+        if tries > 0 && (img.w < 8 || img.h < 8) { break }
+        let scale = if tries == 0 { std.f64.sqrt(max_bytes.to_f64() / bytes.len().to_f64()) * 0.95 } else { 0.5 }
+        img = scaled(img, scale, .Bilinear)?
+        bytes = encode_as(img, ext, quality)?
+        tries += 1
+    }
+    std.sys.Fs.write_atomic(dst, bytes) catch { e => fail io_fail("Failed to write output file", e) }
+    dst
+}
+
+@derive(std.Json)
+struct Converted { source_path: str, output_path: str, error: str }
+
+@derive(std.Json)
+struct ConvertedItems { converted: Vec<Converted> }
+
+pub fn convert_images(root: Root, pairs: Vec<Vec<str>>, quality: u32, max_dimension: u32, max_bytes: u64) -> str needs { std.sys.Fs } {
+    let converted: Vec<Converted> = []
+    for p in pairs {
+        let source = p.get(0) ?? ""
+        converted.push(match try convert(root, source, p.get(1) ?? "", std.num.clamp(quality, 1, 100), max_dimension, max_bytes) {
+            .Ok(path) => Converted { source_path: source, output_path: path.clone(), error: "" }
+            .Err(f) => Converted { source_path: source, output_path: "", error: f.msg.clone() }
+        })
+    }
+    std.json.encode(ConvertedItems { converted })
+}
+
+/// A page as PNG, which is what browsers take on the clipboard. A PNG passes through.
+pub fn page_png(root: Root, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
+    let bytes = read_image_file(resolve_in_root(root, path)?, MAX_SOURCE_BYTES)?
+    if starts_at(bytes, 1, "PNG\r\n") { return std.bytes.Bytes.into_vec(move bytes) }
+    encode_as(decode_within(bytes, MAX_PAGE_WIDTH, MAX_PAGE_HEIGHT)?, "png", 100)?
+}
+
+pub fn page_bytes(root: Root, path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fail } {
+    std.bytes.Bytes.into_vec(read_image_file(resolve_in_root(root, path)?, MAX_SOURCE_BYTES)?)
+}
+
+const COVER_SIDE: u32 = 600
+
+/// Write `bytes`, any readable image, to `out` as a cover.
+pub fn save_cover(bytes: [u8], out: str) needs { std.sys.Fs } fails { Fail } {
+    let img = fit_within(decode_within(bytes, MAX_SOURCE_DIMENSION, MAX_SOURCE_DIMENSION)?, COVER_SIDE)?
+    let data = encode_as(img, "webp", DEFAULT_QUALITY)?
+    std.sys.Fs.write_atomic(out, data) catch { e => fail io_fail("cover write failed", e) }
+}

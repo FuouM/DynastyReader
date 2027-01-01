@@ -1,0 +1,61 @@
+/// What each platform does for the backend: network, windows and the system. `app/` provides it
+/// over a small C interface; tests provide a fake.
+namespace dr
+
+pub struct Header { name: str, value: str }
+
+pub struct HttpReq {
+    method: str
+    url: str
+    headers: Vec<Header>
+    body: Option<str>
+    timeout_ms: u64
+}
+
+/// An open response. Read it to the end or close it.
+pub struct HttpHead {
+    id: u64
+    status: u32
+    etag: Option<str>
+    location: Option<str>
+    length: Option<u64>
+}
+
+@derive(Copy, Eq, Show)
+pub enum LogLevel { Trace, Debug, Info, Warn, Error }
+
+@derive(Eq, Show)
+pub struct PickFilter { name: str, extensions: Vec<str> }
+
+pub enum Pick {
+    Open { title: str, directory: bool, multiple: bool, filters: Vec<PickFilter> }
+    Save { title: str, name: str, filters: Vec<PickFilter> }
+}
+
+pub shareable service Host {
+    /// Send an event to the page. `payload` is JSON.
+    fn emit(event: str, payload: str);
+    fn log(level: LogLevel, text: str);
+    /// Every address `name` has, as text.
+    fn lookup(name: str) -> Vec<str> fails { Fail };
+    /// Send one request. Redirects are answered, not followed.
+    fn http_open(req: HttpReq) -> HttpHead fails { Fail };
+    /// Append the next part of the body. `0` is the end.
+    fn http_read(id: u64, mut into: std.bytes.Bytes) -> u64 fails { Fail };
+    fn http_close(id: u64);
+    fn open_url(url: str) fails { Fail };
+    fn open_dir(path: str) fails { Fail };
+    /// The picked paths. Empty when the person closed the dialog.
+    fn pick(what: Pick) -> Vec<str> fails { Fail };
+    fn read_clipboard() -> str fails { Fail };
+    fn write_clipboard(text: str) fails { Fail };
+    /// Write to a place the person picked in a save dialog.
+    fn write_picked(path: str, bytes: Vec<u8>) fails { Fail };
+    /// The running program's file, or `.None` where the system installs apps itself.
+    fn program_path() -> Option<str>;
+    /// Start `path` and end this process.
+    fn restart_as(path: str) fails { Fail };
+    fn set_executable(path: str);
+}
+
+pub const VERSION: str = "0.10.0"
